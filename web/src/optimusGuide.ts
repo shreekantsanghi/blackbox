@@ -1,18 +1,30 @@
-import { isModel, modelBenches, modelIds, modules, pageName, route, type Module, type Page } from './lesson'
+import {
+  isModule, modelBenches, modelIds, modules, pageName, route, topicIntro, topicLocation, topicPage,
+  type Module, type Page, type Session,
+} from './lesson'
 import { parts } from './simulation/types'
 
 export type Reply = { text: string; links?: Page[] }
 
-function directions(to: Page, from: Page): Reply {
+function directions(to: Page, from: Page, topics?: Session['topics']): Reply {
   const name = pageName(to)
+  const target = topicLocation(to)
+  const current = topicLocation(from)
   let where = `Choose ${name} in the workspace navigation.`
   if (to === from) where = `You’re already on ${name}.`
   else if (from === 'overview') {
-    const section = isModel(to) ? 'Choose an experiment' : 'One motor, five ways to learn'
-    where = `On Overview, open ${name} under “${section}”.`
+    where = target
+      ? `On Overview, open ${modelBenches[target.topic].name} under “Choose an experiment”, then select ${modules[target.step].name}.`
+      : `On Overview, open ${name} under “One motor, five ways to learn”.`
+  } else if (target && current?.topic !== target.topic) {
+    where = `Choose ${modelBenches[target.topic].name} under Model benches, then select ${modules[target.step].name}.`
+  } else if (current && isModule(to)) {
+    where = `Choose DC motor under Model benches, then select ${name}.`
   }
-  const description = to === 'overview' ? 'Overview contains the experiment catalog, motor path and lab notebook.'
-    : isModel(to) ? modelBenches[to].description : modules[to].intro
+  let description = 'Overview contains the experiment catalog, motor path and lab notebook.'
+  if (target) {
+    description = topics ? topicIntro(target.topic, target.step, topics[target.topic]) : modelBenches[target.topic].description
+  } else if (isModule(to)) description = modules[to].intro
   return { text: `${where} ${description}`, links: [to] }
 }
 
@@ -68,7 +80,7 @@ const concepts: { terms: RegExp; text: string; page: Module }[] = [
 ]
 
 const catalog: Reply = {
-  text: 'The learning studio has six experiments. Follow a brushed DC motor through five activities, or try the electric bulb, solar panel, pendulum, gear train and hydraulic lift. They all share the notebook on Overview.',
+  text: 'DC motor, electric bulb, solar panel, pendulum, gear train and hydraulic lift each have Explore, Lab, Construct, What If? and Investigate. Choose an instrument, then use its learning path. All six share the notebook on Overview.',
   links: [...route, ...modelIds],
 }
 
@@ -85,13 +97,20 @@ function normalize(text: string) {
   return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
-export function answerQuestion(question: string, page: Page, previous?: Reply): Reply {
+export function answerQuestion(question: string, page: Page, previous?: Reply, topics?: Session['topics']): Reply {
   const text = normalize(question)
   const hasName = (name: string) => ` ${text} `.includes(` ${normalize(name)} `)
   const model = modelIds.find((id) => hasName(id) || hasName(modelBenches[id].name))
   const module = route.find((id) => hasName(modules[id].name))
-  const named = model ?? module ?? (/\b(overview|home|lesson map)\b/.test(text) ? 'overview' : undefined)
+  const localTopic = model ?? (/\bmotors?\b/.test(text) ? undefined : topicLocation(page)?.topic)
   const task = route.find((id) => activitiesByTask[id].test(text))
+  const step = module ?? task
+  const onPath = (id: Module) => localTopic ? topicPage(localTopic, id) : id
+  const goTo = (to: Page) => directions(to, page, topics)
+  let named: Page | undefined
+  if (step && (module || model)) named = onPath(step)
+  else if (model) named = model
+  else if (/\b(overview|home|lesson map)\b/.test(text)) named = 'overview'
   const concept = concepts.find(({ terms }) => terms.test(text))
 
   // The lab notebook lives on Overview, even though its name contains “Lab”.
@@ -106,39 +125,48 @@ export function answerQuestion(question: string, page: Page, previous?: Reply): 
       text: 'Choose Feedback at the top of the page. You can rate the experience, suggest an idea or report a problem.',
     }
   }
-  if (/\b(where am i|current (page|section))\b/.test(text)) return directions(page, page)
+  if (/\b(where am i|current (page|section))\b/.test(text)) return goTo(page)
   if (/\b(next|comes after)\b/.test(text) || (named && /\bafter\b/.test(text))) {
     const current = named ?? page
-    if (isModel(current)) return { text: `${pageName(current)} is a standalone experiment. Choose another bench on Overview when you’re ready.`, links: ['overview'] }
-    const next = current === 'overview' ? route[0] : route[route.indexOf(current) + 1]
-    if (next) return directions(next, page)
+    const location = topicLocation(current)
+    const step = location?.step ?? (isModule(current) ? current : undefined)
+    const next = step ? route[route.indexOf(step) + 1] : route[0]
+    if (next) return goTo(location ? topicPage(location.topic, next) : next)
     return {
       text: 'Investigate is the last activity. Return to Overview to review your saved trials in the lab notebook.',
       links: ['overview'],
     }
   }
-  const destination = named ?? task ?? concept?.page
+  const destination = named ?? (step ? onPath(step) : concept && onPath(concept.page))
   if (!named && /\b(experiments|benches)\b/.test(text)) return catalog
   if (destination && (asksForDirections.test(text) || /\b(section|page|activity|module)\b/.test(text))) {
-    return directions(destination, page)
+    return goTo(destination)
   }
   const refersBack = /\b(get there|go there|take me there|open it|where is it|that section)\b/.test(text)
   if (refersBack && previous?.links?.length === 1) {
-    return directions(previous.links[0], page)
+    return goTo(previous.links[0])
   }
 
-  if (/\b(start|begin|first activity)\b/.test(text) && !destination) return directions(route[0], page)
-  if (model) return directions(model, page)
+  if (/\b(start|begin|first activity)\b/.test(text) && !step) return goTo(onPath('explore'))
+  if (localTopic && topics) {
+    const parts = topics[localTopic].parts
+    const part = parts.find(p => hasName(p.id) || hasName(p.name))
+    if (part) return { text: part.detail, links: [onPath('explore')] }
+    if (/\b(parts|components)\b/.test(text)) {
+      return { text: `In ${modelBenches[localTopic].name} Explore, select ${parts.map(p => p.name).join(', ')} to see what each component does.`, links: [onPath('explore')] }
+    }
+  }
+  if (model && named) return goTo(named)
   if (asksAboutTopic.test(text)) {
     if (page === 'overview') return catalog
-    return isModel(page) ? directions(page, page) : lessonTopic
+    return topicLocation(page) ? goTo(page) : lessonTopic
   }
-  if (concept) return { text: concept.text, links: [concept.page] }
-  if (destination) return directions(destination, page)
+  if (concept && !localTopic) return { text: concept.text, links: [concept.page] }
+  if (destination) return goTo(destination)
   if (asksAboutWorkbench.test(text)) return catalog
   if (/^(hi|hello|hey|who are you)\b/.test(text)) {
     return {
-      text: 'I’m Optimus, your BLACKBOX guide. Ask me where to find an activity or how something in the DC motor lesson works. To see everything you can try, open Overview.',
+      text: 'I’m Optimus, your BLACKBOX guide. Ask where to find an activity or what a component does. To see all six instruments, open Overview.',
       links: ['overview'],
     }
   }

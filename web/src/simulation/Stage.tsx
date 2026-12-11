@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import SceneBoundary from './SceneBoundary'
 
 export const VIEW = {
+  instrument: { width: 9.8, height: 5.7, targetY: 1.7, direction: [2.1, 3.9, 10] },
   pendulum: { width: 7.0, height: 4.7, targetY: 1.8, direction: [2.2, 2.0, 9.5] },
   gears: { width: 7.4, height: 4.55, targetY: 1.6, direction: [2.5, 2.3, 10] },
   hydraulics: { width: 7, height: 4.65, targetY: 1.5, direction: [3.6, 3.6, 9] },

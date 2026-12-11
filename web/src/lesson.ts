@@ -26,7 +26,8 @@ export const modules = {
     icon: FlaskConical,
     color: '#17618a',
     title: 'Close the circuit',
-    intro: 'Connect a series LED circuit and tune its current to the 5–15 mA operating range.',
+    intro:
+      'Tune the LED circuit to 5–15 mA, or use the dynamometer to measure motor speed and current under load.',
   },
   construct: {
     name: 'Construct',
@@ -34,7 +35,8 @@ export const modules = {
     icon: Blocks,
     color: '#375b92',
     title: 'Assemble the motor',
-    intro: 'Fit the three components into their stations and align the armature with the shaft axis.',
+    intro:
+      'Fit the three components, align the armature and connect the brush leads for a powered test.',
   },
   'what-if': {
     name: 'What If?',
@@ -99,14 +101,29 @@ export const modelBenches = {
   },
 } as const
 export type ModelBench = keyof typeof modelBenches
-export type Page = 'overview' | Module | ModelBench
+export type TopicPage = `${ModelBench}/${Exclude<Module, 'lab'>}`
+export type Page = 'overview' | Module | ModelBench | TopicPage
 export const modelIds = Object.keys(modelBenches) as ModelBench[]
 export function isModel(id: string): id is ModelBench {
   return Object.hasOwn(modelBenches, id)
 }
-export function pageName(page: Page) {
+export function topicPage(topic: ModelBench, step: Module): ModelBench | TopicPage {
+  return step === 'lab' ? topic : `${topic}/${step}`
+}
+export function topicLocation(page: string): { topic: ModelBench; step: Module } | undefined {
+  if (isModel(page)) return { topic: page, step: 'lab' }
+  const [topic, step, extra] = page.split('/')
+  if (extra === undefined && isModel(topic) && isModule(step)) return { topic, step }
+}
+export function isModule(value: string): value is Module {
+  return Object.hasOwn(modules, value)
+}
+export function pageName(page: Page): string {
   if (page === 'overview') return 'Overview'
-  return isModel(page) ? modelBenches[page].name : modules[page].name
+  if (isModule(page)) return modules[page].name
+  if (isModel(page)) return modelBenches[page].name
+  const { topic, step } = topicLocation(page)!
+  return `${modelBenches[topic].name} · ${modules[step].name}`
 }
 
 export type BulbSettings = { volts: number; event: 'switch-on' | 'switch-off' }
@@ -184,6 +201,48 @@ export type Slots = [Part | null, Part | null, Part | null]
 export type Principle = 'electromagnetism' | 'gravity' | 'thermal expansion'
 export type EvidenceId = 'supply' | 'current' | 'lead-a' | 'lead-b'
 export type Direction = 'rise' | 'fall' | 'same'
+export interface ComponentInfo {
+  id: string
+  name: string
+  station: string
+  detail: string
+}
+export type Connections = [string, string][]
+export type TopicTask =
+  | { kind: 'explore'; part: string }
+  | { kind: 'construct'; slots: (string | null)[]; connections: Connections }
+  | { kind: 'what-if'; setting: number; prediction: Direction }
+  | { kind: 'investigate'; hypothesis: string; cause: string; evidence: string[] }
+export interface TopicLesson {
+  parts: ComponentInfo[]
+  question: string
+  assembly: string
+  sweep: {
+    variable: string
+    unit: string
+    quantity: string
+    output_unit: string
+    settings: number[]
+    reference: number
+    conditions: string
+  }
+  case: { incident: string; probes: Record<string, string>; hypotheses: Record<string, string> }
+}
+export function topicIntro(topic: ModelBench, step: Module, lesson: TopicLesson): string {
+  switch (step) {
+    case 'explore':
+      return 'Inspect the instrument and use a component to explain how it works.'
+    case 'lab':
+      return modelBenches[topic].description
+    case 'construct':
+      return lesson.assembly
+    case 'what-if':
+      return lesson.sweep.conditions
+    case 'investigate':
+      return lesson.case.incident
+  }
+}
+
 export type Circuit = {
   module: 'lab'
   volts: number
@@ -191,7 +250,13 @@ export type Circuit = {
   links: [boolean, boolean, boolean]
   forward: boolean
 }
-export type Assembly = { module: 'construct'; slots: Slots; shaft_angle: 0 | 90 }
+export type BrushLeads = [boolean, boolean]
+export type Assembly = {
+  module: 'construct'
+  slots: Slots
+  shaft_angle: 0 | 90
+  brush_leads?: BrushLeads
+}
 export type Prediction = {
   module: 'what-if'
   model: 'motor' | 'resistor'
@@ -203,10 +268,13 @@ export type Prediction = {
 export type Terminal = 'positive' | 'resistor-in' | 'resistor-out' | 'led-in' | 'led-out' | 'negative'
 export type Diagnosis = {
   module: 'investigate'
+  hypothesis?: Diagnosis['cause'] | null
   cause: 'lead-a-open' | 'dead-supply' | 'jammed-shaft'
   evidence: EvidenceId[]
 }
 export type Activity =
+  | { module: 'topic'; topic: ModelBench; task: TopicTask }
+  | { module: 'motor-lab'; volts: number; load_mnm: number }
   | { module: 'explore'; principle: Principle }
   | Circuit
   | Assembly
@@ -239,6 +307,8 @@ export interface Attempt {
   recorded_at: string
 }
 export interface Progress {
+  paths: Partial<Record<ModelBench, Pick<Progress, 'latest' | 'completed'>>>
+  motor_readings: Partial<Record<'lab' | 'motor-lab', Attempt>>
   completed: Partial<Record<Module, Attempt>>
   latest: Partial<Record<Module, Attempt>>
   models: Partial<Record<ModelBench, Attempt>>
@@ -252,6 +322,7 @@ export interface Evidence {
   note: string
 }
 export interface Session {
+  topics: Record<ModelBench, TopicLesson>
   progress: Progress
   evidence: Evidence[]
   gemini: boolean
@@ -260,6 +331,11 @@ export interface TrialProps {
   session: Session
   busy: boolean
   save: (activity: Activity) => void
+}
+
+export function activityPage(activity: Activity): Exclude<Page, 'overview'> {
+  if (activity.module === 'topic') return topicPage(activity.topic, activity.task.kind)
+  return activity.module === 'motor-lab' ? 'lab' : activity.module
 }
 
 export async function post<T>(path: string, value?: unknown, signal?: AbortSignal): Promise<T> {

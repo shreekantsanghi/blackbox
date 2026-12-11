@@ -100,13 +100,16 @@ export function BenchPage({
   return (
     <>
       <header className="work-heading">
-        <div className="eyebrow">Model bench / {bench.subject}</div>
+        <div className="eyebrow">Activity 02 / Lab · {bench.subject}</div>
         <h1>{bench.name}</h1>
         <p>{bench.description}</p>
       </header>
       <div className="workspace-grid">
         <div className="work-main">
           {children}
+          <a className="continue" href={`#${id}/construct`}>
+            Continue to Construct <ArrowRight size={16} />
+          </a>
           {error && (
             <p className="panel error" role="alert">
               {error}

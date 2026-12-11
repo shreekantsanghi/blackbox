@@ -1,4 +1,5 @@
 import type {
+  BrushLeads,
   BulbReading,
   Circuit,
   EvidenceId,
@@ -12,6 +13,9 @@ import type {
   GearReading,
   LiftSettings,
   LiftReading,
+  ModelBench,
+  ComponentInfo,
+  Connections,
 } from '../lesson'
 
 export const parts = {
@@ -60,7 +64,23 @@ export interface ProbePair {
   black: Terminal
 }
 
+export interface InstrumentView {
+  kind: 'instrument'
+  topic: ModelBench
+  parts: ComponentInfo[]
+  selected: string | null
+  onSelect: (id: string) => void
+  spread: number
+  build?: {
+    slots: (string | null)[]
+    connections: Connections
+    linking: boolean
+    place: (station: number) => void
+  }
+}
+
 export type SimulationProps =
+  | InstrumentView
   | {
       kind: 'pendulum'
       settings: PendulumSettings
@@ -108,6 +128,8 @@ export type SimulationProps =
   | {
       kind: 'construct'
       slots: Slots
+      brushLeads: BrushLeads
+      onLead: (index: number) => void
       angle: 0 | 90
       held: Part | null
       onSelect: (part: Part) => void

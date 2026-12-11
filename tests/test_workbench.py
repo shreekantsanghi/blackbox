@@ -474,3 +474,192 @@ def test_mechanics_persistence_and_limits(client, bench, settings, invalid):
     progress = client.post("/api/session").json()["progress"]
     assert progress["total"] == 1 and progress["completed"] == {}
     assert progress["models"][bench] == progress["history"][0] == response.json()["attempt"]
+
+
+def topic_trial(client, topic, kind, **values):
+    return trial(client, {"module": "topic", "topic": topic, "task": {"kind": kind, **values}})
+
+
+@pytest.mark.parametrize(
+    "topic,answer,other",
+    [
+        ("pendulum", "string", "bob"),
+        ("gears", "idler", "driver"),
+        ("hydraulics", "hose", "ram"),
+        ("bulb", "filament", "glass"),
+        ("solar", "cells", "frame"),
+    ],
+)
+def test_component_observations(client, topic, answer, other):
+    correct = topic_trial(client, topic, "explore", part=answer).json()["attempt"]
+    assert correct["result"]["passed"] and correct["result"]["readings"]["Observation"]
+    retry = topic_trial(client, topic, "explore", part=other).json()
+    path = retry["progress"]["paths"][topic]
+    assert not retry["attempt"]["result"]["passed"]
+    assert path["latest"]["explore"] == retry["attempt"] and path["completed"]["explore"] == correct
+    assert topic_trial(client, topic, "explore", part="missing").status_code == 422
+
+
+@pytest.mark.parametrize(
+    "topic,slots,common",
+    [
+        ("pendulum", ["pivot", "string", "bob"], "string"),
+        ("gears", ["driver", "idler", "driven"], "idler"),
+        ("hydraulics", ["pump", "hose", "ram"], "hose"),
+        ("bulb", ["base", "filament", "glass"], "base"),
+        ("solar", ["frame", "cells", "junction"], "cells"),
+    ],
+)
+def test_build_requires_the_correct_stations_and_connections(client, topic, slots, common):
+    def build(seats, links):
+        return topic_trial(client, topic, "construct", slots=seats, connections=links)
+
+    links = [[part, common] for part in slots if part != common]
+    assert not build(slots[::-1], links).json()["attempt"]["result"]["passed"]
+    assert not build(slots, links[:1]).json()["attempt"]["result"]["passed"]
+    extra = [p for p in slots if p != common]
+    assert not build(slots, [*links, extra]).json()["attempt"]["result"]["passed"]
+    assert build(slots, links).json()["attempt"]["result"]["passed"]
+    assert build([None, *slots[1:]], links).status_code == 422
+    assert build(slots, [links[0], links[0][::-1]]).status_code == 422
+    assert build([slots[0]] * 3, []).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "topic,setting,prediction,reference,actual",
+    [
+        ("pendulum", 2, "rise", 1.424604, 2.849207),
+        ("gears", 24, "rise", 30, 45),
+        ("hydraulics", 100, "rise", 500, 1000),
+        ("bulb", 6, "rise", 1.059239, 3),
+        ("solar", 50, "fall", 100, 50),
+    ],
+)
+def test_topic_prediction_and_graph(client, topic, setting, prediction, reference, actual):
+    def run(value, guess):
+        return topic_trial(client, topic, "what-if", setting=value, prediction=guess)
+
+    result = run(setting, prediction).json()["attempt"]["result"]
+    assert result["passed"]
+    plot = result["plot"]
+    assert plot["baseline"][1] == pytest.approx(reference, abs=1e-6)
+    assert plot["trial"] == pytest.approx([setting, actual], abs=1e-6)
+    assert plot["baseline"] in plot["points"] and plot["trial"] in plot["points"]
+    miss = run(setting, "same").json()["attempt"]["result"]
+    assert not miss["passed"] and miss["plot"] == plot
+    assert not run(plot["baseline"][0], "same").json()["attempt"]["result"]["passed"]
+    assert run(-1, "fall").status_code == 422
+
+
+@pytest.mark.parametrize(
+    "topic,initial,cause,evidence,effect",
+    [
+        ("pendulum", "mass", "length", ["length", "timer"], "20.15 s"),
+        ("gears", "slow", "wheel", ["teeth", "output"], "-45.0 rpm"),
+        ("hydraulics", "stop", "ram", ["bore", "force"], "300 N capacity"),
+        ("bulb", "warmup", "supply", ["voltage", "power"], "1.06 W"),
+        ("solar", "heat", "filter", ["light", "power"], "50.0 W"),
+    ],
+)
+def test_case_requires_measured_cause_and_effect(client, topic, initial, cause, evidence, effect):
+    case = client.post("/api/session").json()["topics"][topic]["case"]
+    readings = {
+        case["probes"][e]: client.post(f"/api/topics/{topic}/measure/{e}").json()["reading"]
+        for e in evidence
+    }
+    assert effect in readings[case["probes"][evidence[1]]]
+    assert client.post(f"/api/topics/{topic}/measure/missing").status_code == 404
+    assert client.post("/api/session").json()["progress"]["total"] == 0
+
+    def diagnose(final, cited):
+        return topic_trial(
+            client, topic, "investigate", hypothesis=initial, cause=final, evidence=cited
+        )
+
+    assert not diagnose(initial, evidence).json()["attempt"]["result"]["passed"]
+    assert not diagnose(cause, evidence[:1]).json()["attempt"]["result"]["passed"]
+    result = diagnose(cause, evidence).json()["attempt"]["result"]
+    assert result["passed"] and readings.items() <= result["readings"].items()
+    assert result["readings"]["Initial hypothesis"] != result["readings"]["Final diagnosis"]
+    assert diagnose(cause, [evidence[0], evidence[0]]).status_code == 422
+
+
+def test_dynamometer_joins_existing_motor_lab_without_overwriting_the_circuit(client):
+    circuit = trial(client, LAB).json()["attempt"]
+    data = trial(client, {"module": "motor-lab", "volts": 6, "load_mnm": 35}).json()
+    motor = data["attempt"]
+    assert motor["result"]["readings"]["Shaft speed"] == "1193.7 rpm"
+    assert motor["result"]["readings"]["Winding current"] == "1.75 A"
+    assert data["progress"]["motor_readings"] == {"lab": circuit, "motor-lab": motor}
+    assert data["progress"]["completed"] == {"lab": motor}
+    predicted = trial(
+        client,
+        {
+            "module": "what-if",
+            "model": "motor",
+            "setting": 8,
+            "load_mnm": 35,
+            "prediction": "rise",
+            "lab_run": motor["id"],
+        },
+    ).json()["attempt"]
+    assert predicted["result"]["plot"]["baseline"] == [6, 1193.662]
+
+
+def test_motor_build_needs_both_brush_connections(client):
+    build = {"module": "construct", "slots": ["housing", "armature", "cap"], "shaft_angle": 0}
+    for wires in [[True, False], [False, True], [False, False]]:
+        result = trial(client, build | {"brush_leads": wires}).json()["attempt"]["result"]
+        assert not result["passed"] and result["headline"] == "Brush circuit is open"
+    assert trial(client, build | {"brush_leads": [True, True]}).json()["attempt"]["result"]["passed"]
+    assert trial(client, build).json()["attempt"]["result"]["passed"]
+
+
+def test_hint_uses_the_latest_trial_on_its_own_bench_without_writing(tmp_path):
+    prompts = []
+
+    class Guide:
+        key = "enabled-for-test"
+
+        async def explain(self, prompt):
+            prompts.append(prompt)
+            return "Compare the two observations."
+
+    with TestClient(create_app(f"sqlite:///{(tmp_path / 'hints.db').as_posix()}", Guide())) as client:
+        client.post("/api/session").raise_for_status()
+        trial(client, LAB).raise_for_status()
+        motor = trial(client, {"module": "motor-lab", "volts": 6, "load_mnm": 35}).json()["attempt"]
+        solar = topic_trial(client, "solar", "explore", part="cells").json()["attempt"]
+        before = client.post("/api/session").json()["progress"]
+        for hint, attempt in [("lab", motor), ("explore?topic=solar", solar)]:
+            response = client.post(f"/api/hints/{hint}").json()
+            assert response["text"] == "Compare the two observations."
+            assert attempt["result"]["headline"] in prompts[-1]
+        assert client.post("/api/session").json()["progress"] == before
+
+
+def test_topic_retry_progress_and_older_notebook_pages(client):
+    old = trial(client, LAMP | {"module": "bulb", "sample": 0}).json()["attempt"]
+    payload = {"module": "topic", "topic": "bulb", "task": {"kind": "explore", "part": "filament"}}
+    key = str(uuid4())
+    first = trial(client, payload, key).json()["attempt"]
+    assert trial(client, payload, key).json()["progress"]["total"] == 2
+    assert (
+        trial(
+            client, payload | {"topic": "solar", "task": {"kind": "explore", "part": "cells"}}, key
+        ).status_code
+        == 409
+    )
+    for _ in range(12):
+        topic_trial(client, "solar", "explore", part="cells").raise_for_status()
+    progress = client.post("/api/session").json()["progress"]
+    assert progress["completed"] == {} and progress["paths"]["bulb"]["completed"] == {
+        "lab": old,
+        "explore": first,
+    }
+    assert len(progress["history"]) == 12
+    cursor = progress["history"][-1]["id"]
+    assert client.post(f"/api/notebook/before/{cursor}").json() == [first, old]
+    client.cookies.clear()
+    client.post("/api/session").raise_for_status()
+    assert client.post(f"/api/notebook/before/{cursor}").status_code == 404

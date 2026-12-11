@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react'
 import ExperimentArt, { type ExperimentId } from './ExperimentArt'
-import { modelBenches, modules, type Progress } from './lesson'
+import { activityPage, modelBenches, pageName, route, topicPage, type Progress } from './lesson'
 import GuidedLesson from './GuidedLesson'
 import './learning-home.css'
 
@@ -104,6 +104,15 @@ function nameOf(id: ExperimentId) {
 }
 function benchLink(id: ExperimentId) {
   return `#${id === 'motor' ? 'what-if' : id}`
+}
+function PathLink({ id, progress }: { id: ExperimentId; progress?: Progress }) {
+  const completed = (id === 'motor' ? progress : progress?.paths[id])?.completed ?? {}
+  const count = Object.keys(completed).length
+  const next = route.find(step => !completed[step]) ?? 'explore'
+  return <a className="catalog-path" href={`#${id === 'motor' ? next : topicPage(id, next)}`}>
+    {count === 0 ? 'Start' : count < route.length ? 'Continue' : 'Revisit'} {nameOf(id)} path
+    <span>{count} / {route.length}</span><ArrowRight size={14} />
+  </a>
 }
 function artStyle(exhibit: Exhibit): CSSProperties {
   return {
@@ -256,8 +265,9 @@ export default function LearningHome({
     return words.every((word) => content.includes(word))
   })
   const featured = collection[previewIndex % collection.length]
-  const lastId = progress?.history[0]?.inputs.module
-  const lastName = lastId && { ...modules, ...modelBenches }[lastId].name
+  const last = progress?.history[0]
+  const lastId = last && activityPage(last.inputs)
+  const lastName = lastId && pageName(lastId)
   useEffect(() => {
     if (!motion.moving || !home.current || !('IntersectionObserver' in window)) return
     const observer = new IntersectionObserver(
@@ -442,6 +452,7 @@ export default function LearningHome({
                     <p>{e.question}</p>
                   </div>
                 </a>
+                <PathLink id={e.id} progress={progress} />
               </div>
             ))}
           </div>

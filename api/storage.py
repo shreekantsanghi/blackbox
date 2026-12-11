@@ -6,6 +6,7 @@ import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import (
@@ -25,9 +26,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .lesson import Module, Prediction, Submission, evaluate
+from .topic_catalog import TOPICS
+from .topic_paths import TopicTrial
 
 ROOT = Path(__file__).resolve().parent.parent
 MOTOR_MODULES = frozenset(get_args(Module))
+NOTEBOOK_PAGE_SIZE = 12
+# Keep indexed keys within the original 16-character column, including on PostgreSQL.
+TASK_CODES = {"explore": "exp", "construct": "fit", "what-if": "pred", "investigate": "case"}
 
 
 class Base(DeclarativeBase):
@@ -110,42 +116,73 @@ def progress(db: Session, learner: Learner) -> dict:
     rows = db.execute(
         select(Attempt, ranked.c.position, ranked.c.total)
         .join(ranked, Attempt.seq == ranked.c.seq)
-        .where((ranked.c.position <= 12) | (ranked.c.in_group == 1))
+        .where((ranked.c.position <= NOTEBOOK_PAGE_SIZE) | (ranked.c.in_group == 1))
         .order_by(ranked.c.position)
     )
     latest, completed, models = {}, {}, {}
+    paths = {}
+    motor_readings = {}
     history = []
     total = 0
     for attempt, position, total in rows:
         entry = attempt.public()
-        if attempt.module not in MOTOR_MODULES:
-            models.setdefault(attempt.module, entry)
-        else:
-            latest.setdefault(attempt.module, entry)
+        if attempt.module in MOTOR_MODULES or attempt.module == "motor-lab":
+            step = "lab" if attempt.module == "motor-lab" else attempt.module
+            if step == "lab":
+                motor_readings.setdefault(attempt.module, entry)
+            latest.setdefault(step, entry)
             if attempt.passed:
-                completed.setdefault(attempt.module, entry)
-        if position <= 12:
+                completed.setdefault(step, entry)
+        else:
+            if attempt.module in TOPICS:
+                topic, step = attempt.module, "lab"
+                models.setdefault(topic, entry)
+            else:
+                topic, step = attempt.inputs["topic"], attempt.inputs["task"]["kind"]
+            path = paths.setdefault(topic, {"latest": {}, "completed": {}})
+            path["latest"].setdefault(step, entry)
+            if attempt.passed:
+                path["completed"].setdefault(step, entry)
+        if position <= NOTEBOOK_PAGE_SIZE:
             history.append(entry)
     return {
         "latest": latest,
         "completed": completed,
         "models": models,
+        "paths": paths,
+        "motor_readings": motor_readings,
         "history": history,
         "total": total,
     }
 
 
+def older_trials(db: Session, learner: Learner, before: UUID) -> list[dict]:
+    own = Attempt.learner_id == learner.id
+    cursor = db.scalar(select(Attempt.seq).where(own, Attempt.request_id == str(before)))
+    if cursor is None:
+        raise HTTPException(404, "That trial is not in this notebook.")
+    older = (
+        select(Attempt)
+        .where(own, Attempt.seq < cursor)
+        .order_by(Attempt.seq.desc())
+        .limit(NOTEBOOK_PAGE_SIZE)
+    )
+    return [trial.public() for trial in db.scalars(older)]
+
+
 def save_attempt(db: Session, learner: Learner, submission: Submission) -> Attempt:
     activity = submission.activity
+    module = (
+        f"{activity.topic}:{TASK_CODES[activity.task.kind]}"
+        if isinstance(activity, TopicTrial)
+        else activity.module
+    )
     inputs = activity.model_dump(mode="json")
     key = str(submission.request_id)
     existing = select(Attempt).where(Attempt.learner_id == learner.id, Attempt.request_id == key)
 
     def replay(attempt: Attempt) -> Attempt:
-        if (
-            attempt.module != activity.module
-            or type(activity).model_validate(attempt.inputs) != activity
-        ):
+        if attempt.module != module or type(activity).model_validate(attempt.inputs) != activity:
             raise HTTPException(409, "This request ID already belongs to a different trial.")
         return attempt
 
@@ -159,7 +196,7 @@ def save_attempt(db: Session, learner: Learner, submission: Submission) -> Attem
             select(Attempt).where(
                 Attempt.learner_id == learner.id,
                 Attempt.request_id == str(activity.lab_run),
-                Attempt.module == "lab",
+                Attempt.module.in_(("lab", "motor-lab")),
                 Attempt.passed.is_(True),
             )
         )
@@ -171,7 +208,7 @@ def save_attempt(db: Session, learner: Learner, submission: Submission) -> Attem
     attempt = Attempt(
         learner_id=learner.id,
         request_id=key,
-        module=activity.module,
+        module=module,
         inputs=inputs,
         result=result.model_dump(mode="json"),
         passed=result.passed,

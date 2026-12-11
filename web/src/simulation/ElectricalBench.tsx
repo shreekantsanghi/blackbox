@@ -66,7 +66,7 @@ function BenchPlate() {
   )
 }
 
-function Supply({ volts, off = false }: { volts: number; off?: boolean }) {
+export function Supply({ volts, off = false }: { volts: number; off?: boolean }) {
   return (
     <group>
       <Block size={[1.4, 0.7, 1.0]} at={[-2.1, 0.48, 0]} color="#536773" />
@@ -104,12 +104,13 @@ function Resistor({ ohms }: { ohms: number }) {
   )
 }
 
-function Jumper({
+export function Jumper({
   points,
   index,
   connected,
   current,
   label,
+  labelAt,
   onToggle,
 }: {
   points: XYZ[]
@@ -117,6 +118,7 @@ function Jumper({
   connected: boolean
   current: number
   label?: string
+  labelAt?: XYZ
   onToggle?: () => void
 }) {
   const particles = useRef<Group>(null)
@@ -147,7 +149,7 @@ function Jumper({
       {label && (
         <Tag
           text={`${label} · ${connected ? 'in' : 'open'}`}
-          at={leadLabels[index]}
+          at={labelAt ?? leadLabels[index]}
           width={1.2}
           color={connected ? '#c1ead8' : '#ffcf82'}
         />
@@ -320,7 +322,11 @@ export function Dial({
       <Block size={[2.75, 0.22, 0.62]} at={[0, 0.22, 0]} color="#394d60" />
       <Tag text={`${setting} ${unit}`} at={[0, 0.53, 0.04]} width={0.96} />
       {([-1, 1] as const).map((step) => (
-        <group key={step} position={[step * 1.02, 0.36, 0]} onClick={(e) => pick(e, () => adjust(step))}>
+        <group
+          key={step}
+          position={[step * 1.02, 0.36, 0]}
+          onClick={(e) => pick(e, () => adjust(step))}
+        >
           <mesh>
             <cylinderGeometry args={[0.22, 0.23, 0.15, 24]} />
             <meshStandardMaterial color="#49848e" />

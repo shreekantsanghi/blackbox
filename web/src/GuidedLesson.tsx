@@ -17,12 +17,12 @@ const stops: Record<Module, { copy: string; figure: string; paper: string }> = {
     paper: '#e4f2ed',
   },
   lab: {
-    copy: 'Wire a series circuit. Move the meter probes and see which parts share the supply voltage.',
+    copy: 'Probe a series circuit, or put the motor on the dynamometer and measure its speed and current under load.',
     figure: 'Circuit readings',
     paper: '#e7f0f6',
   },
   construct: {
-    copy: 'Seat the armature in its housing, align the shaft, and test your assembly under load.',
+    copy: 'Seat the armature, align the shaft and connect the brush leads. Test your assembly under load.',
     figure: 'Assembly order',
     paper: '#eaf0f7',
   },

@@ -3,6 +3,7 @@ import { useThree } from '@react-three/fiber'
 import { Group, Object3D, Plane, Raycaster, Vector2, Vector3 } from 'three'
 import { Block, Tag, type XYZ } from './Geometry'
 import { MotorPart } from './Motor'
+import { Jumper, Supply } from './ElectricalBench'
 import { partIds, parts, stations, type SimulationProps } from './types'
 import type { Part } from '../lesson'
 
@@ -12,6 +13,21 @@ const rackZ = 1.38,
   dockZ = -1.32,
   partY = 0.91
 const dragPlane = new Plane(new Vector3(0, 1, 0), -partY)
+// The isolated test supply sits behind the stations. Cable tips meet the two metal tabs on the fitted cap.
+const brushWires: XYZ[][] = [
+  [
+    [0.25, 0.84, -2.71],
+    [0.9, 1.02, -2.75],
+    [2.05, 1.25, -2.4],
+    [2.47, 1.26, -1.3],
+  ],
+  [
+    [-0.23, 0.84, -1.91],
+    [0.6, 0.45, -2.05],
+    [1.8, 0.41, -1.95],
+    [2.47, 0.56, -1.3],
+  ],
+]
 
 function markedParent(hit: Object3D | undefined, key: 'part' | 'station') {
   for (let obj = hit; obj; obj = obj.parent ?? undefined) {
@@ -143,6 +159,22 @@ export default function AssemblyBench(props: Props) {
   return (
     <>
       <Block size={[8.55, 0.15, 5.05]} at={[0, 0.06, 0]} color="#bdc9ce" metal={0.1} />
+      <group position={[2.1, 0, -2.3]}>
+        <Supply volts={props.testVolts} off />
+      </group>
+      {props.slots[2] === 'cap' &&
+        brushWires.map((points, i) => (
+          <Jumper
+            key={i}
+            points={points}
+            index={i === 0 ? 0 : 2}
+            current={0}
+            connected={props.brushLeads[i]}
+            label={i === 0 ? 'Supply' : 'Return'}
+            labelAt={[i === 0 ? 0.8 : 2.2, 1.87, -2.35]}
+            onToggle={() => props.onLead(i)}
+          />
+        ))}
       <group ref={docks}>
         {stations.map((name, i) => (
           <group key={name} position={[columns[i], 0, dockZ]} userData={{ station: i }}>

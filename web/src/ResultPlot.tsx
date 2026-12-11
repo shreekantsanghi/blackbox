@@ -46,7 +46,7 @@ export default function ResultPlot({
             {plot.y_label}
           </text>
           <text x="36" y="42" textAnchor="end">
-            {Math.round(maxY)}
+            {maxY.toLocaleString(undefined, { maximumFractionDigits: 2 })}
           </text>
           <text x="35" y="134" textAnchor="end">
             0

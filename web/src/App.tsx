@@ -18,8 +18,32 @@ import ResultPlot from './ResultPlot'
 import ModelWorkbench from './ModelWorkbenches'
 import MechanicsWorkbench from './MechanicsWorkbenches'
 import LearningHome from './LearningHome'
-import { isModel, message, modelBenches, modelIds, modules, pageName, post, route } from './lesson'
-import type { Activity, Attempt, Module, Page, Progress, Session, TrialProps } from './lesson'
+import {
+  activityPage,
+  isModel,
+  isModule,
+  message,
+  modelBenches,
+  modelIds,
+  modules,
+  pageName,
+  post,
+  route,
+  topicIntro,
+  topicLocation,
+  topicPage,
+} from './lesson'
+import type {
+  Activity,
+  Attempt,
+  ModelBench,
+  Module,
+  Page,
+  Progress,
+  Session,
+  TrialProps,
+} from './lesson'
+import TopicActivity from './TopicActivity'
 
 const workspaces = {
   explore: Explore,
@@ -30,13 +54,17 @@ const workspaces = {
 }
 function currentPage(): Page {
   const name = window.location.hash.slice(1)
-  return isModel(name) ? name : route.includes(name as Module) ? (name as Module) : 'overview'
+  const location = topicLocation(name)
+  if (location) return topicPage(location.topic, location.step)
+  return isModule(name) ? name : 'overview'
 }
 function accent(module: Module) {
   return { '--accent': modules[module].color } as CSSProperties
 }
 
 function Navigation({ page, progress }: { page: Page; progress?: Progress }) {
+  const location = topicLocation(page)
+  const completed = location ? progress?.paths[location.topic]?.completed : progress?.completed
   return (
     <aside className="sidebar">
       <a href="#overview" className="brand" aria-label="BLACKBOX overview">
@@ -51,31 +79,36 @@ function Navigation({ page, progress }: { page: Page; progress?: Progress }) {
           <Layers3 size={18} />
           Overview
         </a>
-        <div className="nav-label">Motor learning path</div>
+        <div className="nav-label">
+          {location ? modelBenches[location.topic].name : 'Motor'} learning path
+        </div>
         {route.map((id, i) => {
           const { name, icon: Icon } = modules[id]
+          const target = location ? topicPage(location.topic, id) : id
           return (
             <a
               key={id}
-              href={`#${id}`}
+              href={`#${target}`}
               style={accent(id)}
-              aria-current={page === id ? 'page' : undefined}
+              aria-current={page === target ? 'page' : undefined}
             >
               <Icon size={18} />
               <span>{name}</span>
-              {progress?.completed[id] ? (
-                <Check size={14} aria-label="Completed" />
-              ) : (
-                <small>0{i + 1}</small>
-              )}
+              {completed?.[id] ? <Check size={14} aria-label="Completed" /> : <small>0{i + 1}</small>}
             </a>
           )
         })}
         <div className="nav-label">Model benches</div>
+        {location && (
+          <a href="#explore">
+            <Layers3 size={18} />
+            <span>DC motor</span>
+          </a>
+        )}
         {modelIds.map((id) => {
           const { name, icon: Icon } = modelBenches[id]
           return (
-            <a key={id} href={`#${id}`} aria-current={page === id ? 'page' : undefined}>
+            <a key={id} href={`#${id}`}>
               <Icon size={18} />
               <span>{name}</span>
             </a>
@@ -96,6 +129,21 @@ function Navigation({ page, progress }: { page: Page; progress?: Progress }) {
 
 function trialSettings(activity: Activity): string {
   switch (activity.module) {
+    case 'topic': {
+      const task = activity.task
+      switch (task.kind) {
+        case 'explore':
+          return `Inspected component: ${task.part}.`
+        case 'construct':
+          return `Stations: ${task.slots.map((p) => p ?? 'empty').join(' → ')}.`
+        case 'what-if':
+          return `Test setting: ${task.setting}. Prediction: ${task.prediction}.`
+        case 'investigate':
+          return `Evidence cited: ${task.evidence.join(', ') || 'none'}.`
+      }
+    }
+    case 'motor-lab':
+      return `${activity.volts} V powered supply, ${activity.load_mnm} mN·m opposing torque.`
     case 'pendulum':
       return `${activity.length_m} m, ${activity.mass_g} g, ${activity.angle_deg}° release on ${activity.world}.`
     case 'gears':
@@ -111,28 +159,51 @@ function trialSettings(activity: Activity): string {
     case 'lab':
       return `${activity.volts} V supply, ${activity.ohms} Ω resistor, ${activity.links.filter(Boolean).length}/3 wires connected, LED ${activity.forward ? 'forward' : 'reversed'}.`
     case 'construct':
-      return `Stations: ${activity.slots.map((part) => part ?? 'empty').join(' → ')}. Shaft angle: ${activity.shaft_angle}°.`
+      return `Stations: ${activity.slots.map((part) => part ?? 'empty').join(' → ')}. Shaft angle: ${activity.shaft_angle}°. ${activity.brush_leads ? `${activity.brush_leads.filter(Boolean).length}/2 brush leads connected.` : ''}`
     case 'what-if':
       return `${activity.model === 'motor' ? `Motor supply: ${activity.setting} V at ${activity.load_mnm ?? 10} mN·m` : `Resistor: ${activity.setting} Ω`}. Prediction: ${activity.prediction === 'same' ? 'no change' : activity.prediction}.`
     case 'investigate':
-      return `Hypothesis: ${activity.cause.replaceAll('-', ' ')}. Evidence cited: ${activity.evidence.join(', ') || 'none'}.`
+      return `Diagnosis: ${activity.cause.replaceAll('-', ' ')}. Evidence cited: ${activity.evidence.join(', ') || 'none'}.`
   }
 }
 
 function History({ progress }: { progress: Progress }) {
+  const [older, setOlder] = useState<Attempt[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const entries = [...progress.history, ...older]
+  async function loadOlder() {
+    const cursor = entries.at(-1)?.id
+    if (!cursor || loading) return
+    setLoading(true)
+    setError('')
+    try {
+      const more = await post<Attempt[]>(`notebook/before/${cursor}`)
+      setOlder([...older, ...more])
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setLoading(false)
+    }
+  }
   return (
     <section className="panel history">
       <div className="flex items-center justify-between gap-3">
         <h2>Lab notebook</h2>
-        <small>Latest 12 trials</small>
+        <small>
+          {entries.length} of {progress.total} trials
+        </small>
       </div>
       {progress.history.length === 0 ? (
         <p>Your observations, test readings and diagnoses will appear here when you save a trial.</p>
       ) : (
         <ol>
-          {progress.history.map((a) => {
+          {entries.map((a) => {
             const id = a.inputs.module
-            const info = isModel(id) ? modelBenches[id] : modules[id]
+            const target = activityPage(a.inputs)
+            const name = isModule(target)
+              ? `DC motor · ${modules[target].name}`
+              : pageName(target) + (isModel(target) ? ' · Lab' : '')
             return (
               <li key={a.id}>
                 <details>
@@ -149,7 +220,7 @@ function History({ progress }: { progress: Progress }) {
                     <span>
                       <b>{a.result.headline}</b>
                       <small>
-                        {info.name} · {new Date(a.recorded_at).toLocaleString()}
+                        {name} · {new Date(a.recorded_at).toLocaleString()}
                       </small>
                     </span>
                   </summary>
@@ -173,7 +244,11 @@ function History({ progress }: { progress: Progress }) {
                     )}
                   </div>
                 </details>
-                <a href={`#${a.inputs.module}`} aria-label={`Reopen ${info.name}`}>
+                <a
+                  href={`#${target}`}
+                  aria-label={`Reopen ${name}`}
+                  title="Open activity at its latest saved trial"
+                >
                   <ArrowRight size={16} />
                 </a>
               </li>
@@ -181,11 +256,21 @@ function History({ progress }: { progress: Progress }) {
           })}
         </ol>
       )}
+      {entries.length < progress.total && (
+        <button className="secondary" disabled={loading} onClick={loadOlder}>
+          {loading ? 'Loading…' : 'Show older trials'}
+        </button>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   )
 }
 
-function Hint({ module }: { module: Module }) {
+function Hint({ module, topic }: { module: Module; topic?: ModelBench }) {
   const [hint, setHint] = useState<{ source: string; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -197,7 +282,7 @@ function Hint({ module }: { module: Module }) {
     setBusy(true)
     setError('')
     try {
-      setHint(await post(`hints/${module}`, undefined, ctl.signal))
+      setHint(await post(`hints/${module}${topic ? `?topic=${topic}` : ''}`, undefined, ctl.signal))
     } catch (e) {
       if (!ctl.signal.aborted) setError(message(e))
     } finally {
@@ -232,16 +317,19 @@ function Hint({ module }: { module: Module }) {
 
 function Workspace({
   module,
+  topic,
   session,
   busy,
   save,
   error,
-}: TrialProps & { module: Module; error: string }) {
+}: TrialProps & { module: Module; topic?: ModelBench; error: string }) {
   const i = route.indexOf(module)
   const info = modules[module]
   const Form = workspaces[module]
-  const last = session.progress.latest[module]
-  const parent = i > 0 ? session.progress.completed[route[i - 1]] : null
+  const path = topic ? session.progress.paths[topic] : session.progress
+  const last = path?.latest[module]
+  const parent = i > 0 ? path?.completed[route[i - 1]] : null
+  const target = (step: Module) => (topic ? topicPage(topic, step) : step)
   const next = route[i + 1]
   return (
     <div style={accent(module)}>
@@ -249,12 +337,23 @@ function Workspace({
         <div className="eyebrow">
           Activity 0{i + 1} / {info.name}
         </div>
-        <h1>{info.title}</h1>
-        <p>{info.intro}</p>
+        <h1>{topic ? `${modelBenches[topic].name} · ${info.name}` : info.title}</h1>
+        <p>{topic ? topicIntro(topic, module, session.topics[topic]) : info.intro}</p>
       </header>
       <div className="workspace-grid">
         <div className="work-main">
-          <Form session={session} busy={busy} save={save} />
+          {topic && module !== 'lab' ? (
+            <TopicActivity
+              topic={topic}
+              step={module}
+              lesson={session.topics[topic]}
+              last={last}
+              busy={busy}
+              save={save}
+            />
+          ) : (
+            <Form session={session} busy={busy} save={save} />
+          )}
           {error && (
             <div role="alert" className="panel error">
               {error}
@@ -282,8 +381,8 @@ function Workspace({
               </section>
             )}
           </div>
-          {session.progress.completed[module] && (
-            <a className="continue" href={`#${next ?? 'overview'}`}>
+          {path?.completed[module] && (
+            <a className="continue" href={`#${next ? target(next) : 'notebook'}`}>
               {next ? `Continue to ${modules[next].name}` : 'Return to your notebook'}
               <ArrowRight size={16} />
             </a>
@@ -310,13 +409,13 @@ function Workspace({
             <ol className="checklist">
               {route.map((id) => (
                 <li key={id}>
-                  {session.progress.completed[id] ? <CheckCircle2 size={15} /> : <Circle size={15} />}
-                  <a href={`#${id}`}>{modules[id].name}</a>
+                  {path?.completed[id] ? <CheckCircle2 size={15} /> : <Circle size={15} />}
+                  <a href={`#${target(id)}`}>{modules[id].name}</a>
                 </li>
               ))}
             </ol>
           </section>
-          <Hint module={module} />
+          <Hint module={module} topic={topic} />
         </aside>
       </div>
     </div>
@@ -329,10 +428,10 @@ export default function App() {
   const [bootError, setBootError] = useState('')
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [saveError, setSaveError] = useState<{ module: Activity['module']; text: string } | null>(null)
+  const [saveError, setSaveError] = useState<{ module: Page; text: string } | null>(null)
   const [feedbackHost, setFeedbackHost] = useState<HTMLSpanElement | null>(null)
   const sending = useRef(false)
-  const retries = useRef(new Map<Activity['module'], { payload: string; id: string }>())
+  const retries = useRef(new Map<Page, { payload: string; id: string }>())
   useEffect(() => {
     const title = page === 'overview' ? 'Learning studio' : pageName(page)
     document.title = `BLACKBOX · ${title}`
@@ -352,7 +451,9 @@ export default function App() {
     // The first two tabs must not mint competing profiles for the same browser.
     async function load() {
       try {
-        const data = await (navigator.locks ? navigator.locks.request('blackbox-profile', open) : open())
+        const data = await (navigator.locks
+          ? navigator.locks.request('blackbox-profile', open)
+          : open())
         if (!ctl.signal.aborted) setSession(data)
       } catch (e) {
         if (!ctl.signal.aborted) setBootError(message(e))
@@ -363,124 +464,127 @@ export default function App() {
   }, [reload])
 
   async function save(activity: Activity) {
+    const target = activityPage(activity)
     if (sending.current) return
     sending.current = true
     setBusy(true)
     setSaveError(null)
     try {
       const payload = JSON.stringify(activity)
-      const prior = retries.current.get(activity.module)
+      const prior = retries.current.get(target)
       const id = prior?.payload === payload ? prior.id : crypto.randomUUID()
-      retries.current.set(activity.module, { payload, id })
+      retries.current.set(target, { payload, id })
       const data = await post<{ attempt: Attempt; progress: Progress }>('attempts', {
         request_id: id,
         activity,
       })
-      retries.current.delete(activity.module)
+      retries.current.delete(target)
       setSession((current) => current && { ...current, progress: data.progress })
     } catch (e) {
-      setSaveError({ module: activity.module, text: message(e) })
+      setSaveError({ module: target, text: message(e) })
     } finally {
       sending.current = false
       setBusy(false)
     }
   }
-  const count = Object.keys(session?.progress.completed ?? {}).length
+  const location = topicLocation(page)
+  const path = location ? session?.progress.paths[location.topic] : session?.progress
+  const count = Object.keys(path?.completed ?? {}).length
   const feedbackSlot = <span ref={setFeedbackHost} />
-  const content = page === 'overview' ? (
-    <LearningHome
-      progress={session?.progress}
-      feedback={feedbackSlot}
-      notebook={
-        session ? (
-          <History progress={session.progress} />
-        ) : (
-          <section className="panel history">
-            <h2>Lab notebook</h2>
-            <p role="status">{bootError || 'Loading your learning record…'}</p>
-            {bootError && (
-              <button type="button" className="secondary" onClick={() => setReload((n) => n + 1)}>
-                Retry connection
-              </button>
-            )}
-          </section>
-        )
-      }
-    />
-  ) : (
-    <div className="shell">
-      <a
-        className="skip"
-        href="#main"
-        onClick={(e) => {
-          e.preventDefault()
-          document.getElementById('main')?.focus()
-        }}
-      >
-        Skip to workspace
-      </a>
-      <Navigation page={page} progress={session?.progress} />
-      <main id="main" tabIndex={-1}>
-        <div className="topline">
-          <span>
-            Student workbench <i>/</i> {isModel(page) ? modelBenches[page].name : 'DC motor'}
-          </span>
-          <div className="topline-actions">
-            <span className="progress-chip">
-              {isModel(page) ? 'Model experiment' : `${count} / 5 complete`}
+  const content =
+    page === 'overview' ? (
+      <LearningHome
+        progress={session?.progress}
+        feedback={feedbackSlot}
+        notebook={
+          session ? (
+            <History key={session.progress.history[0]?.id} progress={session.progress} />
+          ) : (
+            <section className="panel history">
+              <h2>Lab notebook</h2>
+              <p role="status">{bootError || 'Loading your learning record…'}</p>
+              {bootError && (
+                <button type="button" className="secondary" onClick={() => setReload((n) => n + 1)}>
+                  Retry connection
+                </button>
+              )}
+            </section>
+          )
+        }
+      />
+    ) : (
+      <div className="shell">
+        <a
+          className="skip"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault()
+            document.getElementById('main')?.focus()
+          }}
+        >
+          Skip to workspace
+        </a>
+        <Navigation page={page} progress={session?.progress} />
+        <main id="main" tabIndex={-1}>
+          <div className="topline">
+            <span>
+              Student workbench <i>/</i> {location ? modelBenches[location.topic].name : 'DC motor'}
             </span>
-            {feedbackSlot}
+            <div className="topline-actions">
+              <span className="progress-chip">{count} / 5 complete</span>
+              {feedbackSlot}
+            </div>
           </div>
-        </div>
-        {!session ? (
-          <section className="panel boot">
-            <h1>Opening your workbench</h1>
-            <p role="status">{bootError || 'Loading your learning record…'}</p>
-            {bootError && (
-              <button className="secondary" onClick={() => setReload((n) => n + 1)}>
-                Retry connection
-              </button>
-            )}
-          </section>
-        ) : page === 'gears' || page === 'pendulum' || page === 'hydraulics' ? (
-          <MechanicsWorkbench
-            key={page}
-            id={page}
-            session={session}
-            busy={busy}
-            save={save}
-            error={saveError?.module === page ? saveError.text : ''}
-          />
-        ) : isModel(page) ? (
-          <ModelWorkbench
-            key={page}
-            id={page}
-            session={session}
-            busy={busy}
-            save={save}
-            error={saveError?.module === page ? saveError.text : ''}
-          />
-        ) : (
-          <Workspace
-            key={page}
-            module={page}
-            session={session}
-            save={save}
-            busy={busy}
-            error={saveError?.module === page ? saveError.text : ''}
-          />
-        )}
-        <footer>
-          BLACKBOX <span>Don’t just learn it. Experience it.</span>
-        </footer>
-      </main>
-    </div>
-  )
+          {!session ? (
+            <section className="panel boot">
+              <h1>Opening your workbench</h1>
+              <p role="status">{bootError || 'Loading your learning record…'}</p>
+              {bootError && (
+                <button className="secondary" onClick={() => setReload((n) => n + 1)}>
+                  Retry connection
+                </button>
+              )}
+            </section>
+          ) : page === 'gears' || page === 'pendulum' || page === 'hydraulics' ? (
+            <MechanicsWorkbench
+              key={page}
+              id={page}
+              session={session}
+              busy={busy}
+              save={save}
+              error={saveError?.module === page ? saveError.text : ''}
+            />
+          ) : isModel(page) ? (
+            <ModelWorkbench
+              key={page}
+              id={page}
+              session={session}
+              busy={busy}
+              save={save}
+              error={saveError?.module === page ? saveError.text : ''}
+            />
+          ) : (
+            <Workspace
+              key={page}
+              topic={location?.topic}
+              module={isModule(page) ? page : location!.step}
+              session={session}
+              save={save}
+              busy={busy}
+              error={saveError?.module === page ? saveError.text : ''}
+            />
+          )}
+          <footer>
+            BLACKBOX <span>Don’t just learn it. Experience it.</span>
+          </footer>
+        </main>
+      </div>
+    )
   return (
     <>
       {content}
       {session && <Feedback page={page} triggerHost={feedbackHost} />}
-      <Optimus page={page} />
+      <Optimus page={page} topics={session?.topics} />
     </>
   )
 }

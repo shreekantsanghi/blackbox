@@ -2,11 +2,11 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import (
     JSON,
     ForeignKey,
@@ -22,14 +22,23 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from .lesson import Module
 from .records import Input
 from .storage import Base, Learner, database
+from .topic_catalog import TOPICS
 
 
 class FeedbackSubmission(Input):
     request_id: UUID
-    page: Module | Literal["overview", "bulb", "solar", "pendulum", "gears", "hydraulics"]
+    page: str
     category: Literal["experience", "idea", "issue"]
     rating: int | None = Field(default=None, strict=True, ge=1, le=5)
     comment: str = Field(default="", max_length=1200)
+
+    @field_validator("page")
+    @classmethod
+    def workbench_page(cls, value: str):
+        topic, _, step = value.partition("/")
+        if value in ("overview", *get_args(Module), *TOPICS) or (topic in TOPICS and step in get_args(Module)):
+            return value
+        raise ValueError("Unknown workbench page.")
 
     @model_validator(mode="after")
     def check_details(self):
