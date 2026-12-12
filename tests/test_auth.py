@@ -124,6 +124,39 @@ def test_existing_account_and_guest_notebooks_stay_separate_on_shared_device(sit
     assert record(c, headers={"X-Blackbox-Profile": account["profile"]}).status_code == 409
 
 
+def test_topic_prediction_and_older_trials_follow_the_verified_account(site):
+    first, mail = site
+    profile = first.post("/api/session").json()["profile"]
+    prediction = first.post(
+        "/api/attempts",
+        json={
+            "request_id": str(uuid4()),
+            "activity": {
+                "module": "topic",
+                "topic": "solar",
+                "task": {"kind": "what-if", "setting": 50, "prediction": "fall"},
+            },
+        },
+    ).json()["attempt"]
+    for _ in range(12):
+        record(first).raise_for_status()
+    enroll(first, mail, keep=True)
+
+    with TestClient(first.app) as second:
+        guest = second.post("/api/session").json()
+        login(second).raise_for_status()
+        account = second.post("/api/session").json()
+        assert account["profile"] == profile
+        progress = account["progress"]
+        assert progress["paths"]["solar"]["completed"]["what-if"] == prediction
+        assert progress["total"] == 13 and len(progress["history"]) == 12
+        older = f"/api/notebook/before/{progress['history'][-1]['id']}"
+        assert second.post(older, headers={"X-Blackbox-Profile": profile}).json() == [prediction]
+        assert second.post(older, headers={"X-Blackbox-Profile": guest["profile"]}).status_code == 409
+        second.post("/api/auth/logout").raise_for_status()
+        assert second.post("/api/session").json()["progress"] == guest["progress"]
+
+
 def test_password_reset_revokes_every_device_and_sibling_links(site):
     c, mail = site
     enroll(c, mail)

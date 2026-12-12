@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 from .energy import BulbTrial, SolarTrial, bulb_result, solar_result
 from .mechanics import GearTrial, LiftTrial, PendulumTrial, mechanics_result
 from .records import Input, Plot, Result
+from .topic_paths import TopicTrial, topic_result
 
 Module = Literal["explore", "lab", "construct", "what-if", "investigate"]
 Part = Literal["housing", "armature", "cap"]
@@ -43,6 +44,8 @@ class Assembly(Input):
     module: Literal["construct"]
     slots: tuple[Part | None, Part | None, Part | None]
     shaft_angle: Literal[0, 90]
+    # The original assembly fixture supplied both brush connections automatically.
+    brush_leads: tuple[bool, bool] = (True, True)
 
     @model_validator(mode="after")
     def distinct_parts(self):
@@ -67,6 +70,12 @@ class ModelSetting(Input):
         return self
 
 
+class MotorLab(Input):
+    module: Literal["motor-lab"]
+    volts: float = Field(ge=0, le=12, multiple_of=0.5)
+    load_mnm: float = Field(ge=1, le=120)
+
+
 class Prediction(ModelSetting):
     module: Literal["what-if"]
     prediction: Direction
@@ -79,9 +88,13 @@ class Prediction(ModelSetting):
         return self
 
 
+MotorCause = Literal["lead-a-open", "dead-supply", "jammed-shaft"]
+
+
 class Diagnosis(Input):
     module: Literal["investigate"]
-    cause: Literal["lead-a-open", "dead-supply", "jammed-shaft"]
+    hypothesis: MotorCause | None = None
+    cause: MotorCause
     evidence: list[EvidenceId] = Field(max_length=4)
 
 
@@ -95,7 +108,9 @@ Activity = Annotated[
     | SolarTrial
     | PendulumTrial
     | GearTrial
-    | LiftTrial,
+    | LiftTrial
+    | MotorLab
+    | TopicTrial,
     Field(discriminator="module"),
 ]
 
@@ -134,7 +149,7 @@ EVIDENCE = [
 
 HINTS: dict[str, str] = {
     "explore": "A current-carrying coil sits between magnets. Which interaction could make that coil turn?",
-    "lab": "Follow the complete loop and check LED polarity. With a 2 V LED drop, current is (supply − 2 V) / resistance.",
+    "lab": "On the LED bench, follow the complete loop and check polarity. On the motor stand, keep the voltage fixed and watch the current and speed as you add load.",
     "construct": "The magnet housing provides the field, the armature spins inside it, and the brush cap closes the assembly. Check the shaft direction.",
     "what-if": "Compare the new input to the reference. At fixed load, more motor voltage gives more speed; at fixed voltage, more resistance means less current.",
     "investigate": "Zero current alone does not locate a break. Compare the two isolated leads, then cite a reading that corroborates your diagnosis.",
@@ -280,6 +295,22 @@ def prediction_result(activity: Prediction, reference_voltage: float) -> Result:
 
 
 def evaluate(activity: Activity, reference_voltage: float = 6.0) -> Result:
+    if isinstance(activity, TopicTrial):
+        return topic_result(activity)
+    if isinstance(activity, MotorLab):
+        rpm = motor_rpm(activity.volts, activity.load_mnm)
+        emf = MOTOR_K * rpm / RPM_PER_RAD_S
+        return Result(
+            passed=True,
+            headline=f"Motor load test · {rpm:.0f} rpm",
+            detail="Powered, steady-state measurement at the configured voltage and opposing torque.",
+            readings={
+                "Shaft speed": f"{rpm:.1f} rpm",
+                "Winding current": f"{(activity.volts - emf) / WINDING_OHMS:.2f} A",
+                "Back EMF": f"{emf:.2f} V",
+                "Load": f"{activity.load_mnm:g} mN·m",
+            },
+        )
     if isinstance(activity, (PendulumTrial, GearTrial, LiftTrial)):
         return mechanics_result(activity)
     if isinstance(activity, BulbTrial):
@@ -310,21 +341,33 @@ def evaluate(activity: Activity, reference_voltage: float = 6.0) -> Result:
                 headline="The shaft is misaligned",
                 detail="Rotate the armature parallel to the motor axis.",
             )
+        if not all(activity.brush_leads):
+            return Result(
+                passed=False,
+                headline="Brush circuit is open",
+                detail="Connect the supply and return leads to the two brush terminals before the powered test.",
+            )
         return Result(
             passed=True,
             headline="Assembly fits",
-            detail="The shaft is aligned and the brush cap closes the motor.",
+            detail="The shaft is aligned, the cap is seated and both brush leads complete the circuit.",
         )
     if isinstance(activity, Prediction):
         return prediction_result(activity, reference_voltage)
+    readings = {e["name"]: e["reading"] for e in EVIDENCE if e["id"] in activity.evidence}
+    if activity.hypothesis:
+        readings["Initial hypothesis"] = activity.hypothesis.replace("-", " ")
+    readings["Final diagnosis"] = activity.cause.replace("-", " ")
     if activity.cause != "lead-a-open":
         return Result(
+            readings=readings,
             passed=False,
             headline="The evidence does not support that cause",
             detail="Check the voltage at the source and compare the two isolated leads.",
         )
     if not {"lead-a", "current"}.issubset(activity.evidence):
         return Result(
+            readings=readings,
             passed=False,
             headline="Support the diagnosis with two readings",
             detail="Cite the measurement locating the break and the reading showing its effect on the loop.",
@@ -332,5 +375,6 @@ def evaluate(activity: Activity, reference_voltage: float = 6.0) -> Result:
     return Result(
         passed=True,
         headline="Open lead confirmed",
+        readings=readings,
         detail="Lead A failed continuity. Its break explains the zero loop current despite a live supply.",
     )

@@ -14,12 +14,13 @@ import {
 import { Block, Cable, Tag } from './Geometry'
 import { pick } from './Stage'
 import type { SimulationProps } from './types'
+import { InstrumentPart } from './InstrumentPart'
 
 const TAU = Math.PI * 2
 type BulbProps = Extract<SimulationProps, { kind: 'bulb' }>
 type SolarProps = Extract<SimulationProps, { kind: 'solar' }>
 
-const Glass = memo(function Glass({ select }: { select: () => void }) {
+const Glass = memo(function Glass({ select }: { select?: () => void }) {
   const profile = useMemo(
     () =>
       new CatmullRomCurve3(
@@ -40,7 +41,7 @@ const Glass = memo(function Glass({ select }: { select: () => void }) {
     [],
   )
   return (
-    <mesh onClick={(e) => pick(e, select)} renderOrder={2}>
+    <mesh onClick={select ? (e) => pick(e, select) : undefined} renderOrder={2}>
       <latheGeometry args={[profile, 72]} />
       <meshPhysicalMaterial
         color="#a2cbdf"
@@ -56,7 +57,11 @@ const Glass = memo(function Glass({ select }: { select: () => void }) {
   )
 })
 
-function Lamp({ reading, glass, onPart }: Pick<BulbProps, 'reading' | 'glass' | 'onPart'>) {
+function Lamp({
+  reading,
+  glass,
+  onPart,
+}: Pick<BulbProps, 'reading' | 'glass'> & Partial<Pick<BulbProps, 'onPart'>>) {
   const coil = useMemo(
     () =>
       new CatmullRomCurve3(
@@ -90,66 +95,77 @@ function Lamp({ reading, glass, onPart }: Pick<BulbProps, 'reading' | 'glass' | 
     .lerp(new Color('#fff0bd'), heat * heat)
   return (
     <group position-x={-0.55}>
-      <group onClick={(e) => pick(e, () => onPart('base'))}>
-        <mesh position-y={0.32} castShadow receiveShadow>
-          <cylinderGeometry args={[0.44, 0.61, 0.28, 52]} />
-          <meshStandardMaterial color="#d7dbd0" roughness={0.32} />
+      <InstrumentPart id="base">
+        <group onClick={onPart ? (e) => pick(e, () => onPart('base')) : undefined}>
+          <mesh position-y={0.32} castShadow receiveShadow>
+            <cylinderGeometry args={[0.44, 0.61, 0.28, 52]} />
+            <meshStandardMaterial color="#d7dbd0" roughness={0.32} />
+          </mesh>
+          <mesh position-y={0.51} castShadow>
+            <cylinderGeometry args={[0.41, 0.44, 0.24, 52]} />
+            <meshStandardMaterial color="#e5e7de" roughness={0.24} />
+          </mesh>
+          <mesh position-y={0.86} castShadow>
+            <cylinderGeometry args={[0.308, 0.3, 0.52, 48]} />
+            <meshStandardMaterial color="#b39359" metalness={0.76} roughness={0.29} />
+          </mesh>
+          <mesh castShadow>
+            <tubeGeometry args={[thread, 144, 0.042, 8, false]} />
+            <meshStandardMaterial color="#dbc08b" metalness={0.78} roughness={0.29} />
+          </mesh>
+        </group>
+      </InstrumentPart>
+      <InstrumentPart id="filament">
+        <mesh position-y={1.38}>
+          <cylinderGeometry args={[0.09, 0.15, 0.62, 20]} />
+          <meshStandardMaterial color="#b3d1d2" transparent opacity={0.65} />
         </mesh>
-        <mesh position-y={0.51} castShadow>
-          <cylinderGeometry args={[0.41, 0.44, 0.24, 52]} />
-          <meshStandardMaterial color="#e5e7de" roughness={0.24} />
+        {[-1, 1].map((s) => (
+          <Cable
+            key={s}
+            points={[
+              [s * 0.1, 1.1, 0],
+              [s * 0.13, 1.55, 0],
+              [s * 0.43, 1.94, 0],
+              [s * 0.465, 2.172, 0],
+            ]}
+            radius={0.022}
+            color="#667175"
+          />
+        ))}
+        <mesh onClick={onPart ? (e) => pick(e, () => onPart('filament')) : undefined}>
+          <tubeGeometry args={[coil, 304, 0.022, 8, false]} />
+          <meshStandardMaterial
+            color={tone}
+            emissive={tone}
+            emissiveIntensity={glow * 2.3}
+            roughness={0.34}
+            metalness={0.35}
+          />
         </mesh>
-        <mesh position-y={0.86} castShadow>
-          <cylinderGeometry args={[0.308, 0.3, 0.52, 48]} />
-          <meshStandardMaterial color="#b39359" metalness={0.76} roughness={0.29} />
-        </mesh>
-        <mesh castShadow>
-          <tubeGeometry args={[thread, 144, 0.042, 8, false]} />
-          <meshStandardMaterial color="#dbc08b" metalness={0.78} roughness={0.29} />
-        </mesh>
-      </group>
-      <mesh position-y={1.38}>
-        <cylinderGeometry args={[0.09, 0.15, 0.62, 20]} />
-        <meshStandardMaterial color="#b3d1d2" transparent opacity={0.65} />
-      </mesh>
-      {[-1, 1].map((s) => (
-        <Cable
-          key={s}
-          points={[
-            [s * 0.1, 1.1, 0],
-            [s * 0.13, 1.55, 0],
-            [s * 0.43, 1.94, 0],
-            [s * 0.465, 2.172, 0],
-          ]}
-          radius={0.022}
-          color="#667175"
-        />
-      ))}
-      <mesh onClick={(e) => pick(e, () => onPart('filament'))}>
-        <tubeGeometry args={[coil, 304, 0.022, 8, false]} />
-        <meshStandardMaterial
-          color={tone}
-          emissive={tone}
-          emissiveIntensity={glow * 2.3}
-          roughness={0.34}
-          metalness={0.35}
-        />
-      </mesh>
-      {glow > 0.002 && (
-        <pointLight position={[0, 2.03, 0]} color="#ffbb6b" intensity={glow * 2.8} distance={4} />
+        {glow > 0.002 && (
+          <pointLight position={[0, 2.03, 0]} color="#ffbb6b" intensity={glow * 2.8} distance={4} />
+        )}
+      </InstrumentPart>
+      {glass && (
+        <InstrumentPart id="glass">
+          <Glass select={onPart ? () => onPart('glass') : undefined} />
+        </InstrumentPart>
       )}
-      {glass && <Glass select={() => onPart('glass')} />}
     </group>
   )
 }
 
-export function BulbScene(props: BulbProps) {
+export function BulbScene(props: Omit<BulbProps, 'kind' | 'onPower' | 'onPart'> & Partial<BulbProps>) {
   return (
     <>
       <Block size={[4.12, 0.15, 2.08]} at={[0.1, 0.08, 0]} color="#bbc5bf" metal={0.13} />
       <Lamp reading={props.reading} glass={props.glass} onPart={props.onPart} />
       <Block size={[1.05, 0.38, 0.86]} at={[1.3, 0.35, 0.04]} color="#677e83" />
-      <group position={[1.3, 0.58, 0.07]} onClick={(e) => pick(e, props.onPower)}>
+      <group
+        position={[1.3, 0.58, 0.07]}
+        onClick={props.onPower ? (e) => pick(e, props.onPower!) : undefined}
+      >
         <Block size={[0.52, 0.09, 0.55]} color="#253941" />
         <group rotation-x={props.powered ? -0.32 : 0.32}>
           <Block
@@ -307,7 +323,13 @@ function TiltHandle({ tilt, onTilt }: { tilt: number; onTilt: (angle: number) =>
   )
 }
 
-export function SolarScene({ settings, watts, onTilt, onAlign, onPart }: SolarProps) {
+export function SolarScene({
+  settings,
+  watts,
+  onTilt,
+  onAlign,
+  onPart,
+}: Pick<SolarProps, 'settings' | 'watts'> & Partial<SolarProps>) {
   const texture = useMemo(cellTexture, [])
   useEffect(() => () => texture.dispose(), [texture])
   const radians = Math.PI / 180,
@@ -325,55 +347,63 @@ export function SolarScene({ settings, watts, onTilt, onAlign, onPart }: SolarPr
         </group>
       ))}
       <group position={[0, 1.52, 0]} rotation-x={settings.tilt * radians}>
-        <group onClick={(e) => pick(e, () => onPart('frame'))}>
-          <Block size={[3.91, 0.12, 2.57]} color="#7e919a" metal={0.72} />
-        </group>
-        <mesh
-          position-y={0.068}
-          rotation-x={-Math.PI / 2}
-          receiveShadow
-          onClick={(e) => pick(e, () => onPart('cells'))}
-        >
-          <planeGeometry args={[3.78, 2.44]} />
-          <meshStandardMaterial map={texture} roughness={0.32} metalness={0.19} />
-        </mesh>
-        {settings.shade > 0 && (
+        <InstrumentPart id="frame">
+          <group onClick={onPart ? (e) => pick(e, () => onPart('frame')) : undefined}>
+            <Block size={[3.91, 0.12, 2.57]} color="#7e919a" metal={0.72} />
+          </group>
+        </InstrumentPart>
+        <InstrumentPart id="cells">
           <mesh
-            position-y={0.085}
+            position-y={0.068}
             rotation-x={-Math.PI / 2}
-            onClick={(e) => pick(e, () => onPart('cells'))}
+            receiveShadow
+            onClick={onPart ? (e) => pick(e, () => onPart('cells')) : undefined}
           >
             <planeGeometry args={[3.78, 2.44]} />
-            <meshBasicMaterial
-              color="#3b494e"
-              transparent
-              opacity={(settings.shade / 100) * 0.92}
-              depthWrite={false}
-            />
+            <meshStandardMaterial map={texture} roughness={0.32} metalness={0.19} />
           </mesh>
-        )}
-        <group onClick={(e) => pick(e, () => onPart('junction'))}>
-          <Block size={[0.69, 0.25, 0.45]} at={[0.38, -0.17, -0.5]} color="#303d43" />
-          <Cable
-            points={[
-              [0.32, -0.26, -0.49],
-              [0.33, -0.54, -0.42],
-              [0.62, -0.67, -0.19],
-              [0.95, -0.44, 0.11],
-            ]}
-            radius={0.034}
-            color="#404b4c"
-          />
+          {settings.shade > 0 && (
+            <mesh
+              position-y={0.085}
+              rotation-x={-Math.PI / 2}
+              onClick={onPart ? (e) => pick(e, () => onPart('cells')) : undefined}
+            >
+              <planeGeometry args={[3.78, 2.44]} />
+              <meshBasicMaterial
+                color="#3b494e"
+                transparent
+                opacity={(settings.shade / 100) * 0.92}
+                depthWrite={false}
+              />
+            </mesh>
+          )}
+        </InstrumentPart>
+        <InstrumentPart id="junction">
+          <group onClick={onPart ? (e) => pick(e, () => onPart('junction')) : undefined}>
+            <Block size={[0.69, 0.25, 0.45]} at={[0.38, -0.17, -0.5]} color="#303d43" />
+            <Cable
+              points={[
+                [0.32, -0.26, -0.49],
+                [0.33, -0.54, -0.42],
+                [0.62, -0.67, -0.19],
+                [0.95, -0.44, 0.11],
+              ]}
+              radius={0.034}
+              color="#404b4c"
+            />
+          </group>
+        </InstrumentPart>
+        {onTilt && <TiltHandle tilt={settings.tilt} onTilt={onTilt} />}
+      </group>
+      {onAlign && (
+        <group position={source} onClick={(e) => pick(e, onAlign)}>
+          <mesh>
+            <sphereGeometry args={[0.19, 24, 16]} />
+            <meshBasicMaterial color="#efa735" />
+          </mesh>
+          <Tag text="Aim at sun" at={[0, 0.32, 0]} width={1.12} />
         </group>
-        <TiltHandle tilt={settings.tilt} onTilt={onTilt} />
-      </group>
-      <group position={source} onClick={(e) => pick(e, onAlign)}>
-        <mesh>
-          <sphereGeometry args={[0.19, 24, 16]} />
-          <meshBasicMaterial color="#efa735" />
-        </mesh>
-        <Tag text="Aim at sun" at={[0, 0.32, 0]} width={1.12} />
-      </group>
+      )}
       {settings.irradiance > 0 &&
         [-0.45, 0, 0.45].map((x) => (
           <arrowHelper

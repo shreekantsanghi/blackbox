@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +32,7 @@ from .mechanics import (
     lift_preview,
     pendulum_preview,
 )
+from .topic_catalog import TOPICS, TopicId
 
 Learner = Annotated[storage.Learner, Depends(auth.require_learner)]
 
@@ -65,6 +67,7 @@ def create_app(
             "profile": auth.profile_key(learner),
             "progress": storage.progress(db, learner),
             "evidence": EVIDENCE,
+            "topics": {key: lesson.public() for key, lesson in TOPICS.items()},
             "gemini": bool(tutor.key),
         }
 
@@ -84,6 +87,10 @@ def create_app(
     def submit(submission: Submission, learner: Learner, db: Db):
         attempt = storage.save_attempt(db, learner, submission)
         return {"attempt": attempt.public(), "progress": storage.progress(db, learner)}
+
+    @app.post("/api/notebook/before/{before}")
+    def older_trials(before: UUID, learner: Learner, db: Db):
+        return storage.older_trials(db, learner, before)
 
     @app.post("/api/feedback")
     def submit_feedback(submission: feedback.FeedbackSubmission, learner: Learner, db: Db):
@@ -110,15 +117,35 @@ def create_app(
     def preview_lift(settings: LiftSettings):
         return lift_preview(settings)
 
+    @app.post("/api/topics/{topic}/measure/{probe}")
+    def measure(topic: TopicId, probe: str):
+        case = TOPICS[topic].case
+        if probe not in case.probes:
+            raise HTTPException(404, "Unknown measurement for this case.")
+        return {"reading": case.readings()[probe]}
+
     @app.post("/api/hints/{module}")
-    async def hint(module: Module, learner: Learner, db: Db):
-        reference = HINTS[module]
+    async def hint(module: Module, learner: Learner, db: Db, topic: TopicId | None = None):
+        key = module
+        if topic:
+            lesson = TOPICS[topic]
+            reference = {
+                "explore": lesson.question,
+                "construct": lesson.assembly,
+                "lab": lesson.sweep.conditions,
+                "what-if": lesson.sweep.conditions,
+                "investigate": f"{lesson.case.incident} Compare a cause with its measured effect.",
+            }[module]
+            key = topic if module == "lab" else f"{topic}:{storage.TASK_CODES[module]}"
+        else:
+            reference = HINTS[module]
         fallback = {"source": "Field guide", "text": reference}
         if not tutor.key:
             return fallback
+        instruments = ("lab", "motor-lab") if key == "lab" else (key,)
         previous = db.scalar(
             select(storage.Attempt)
-            .where(storage.Attempt.learner_id == learner.id, storage.Attempt.module == module)
+            .where(storage.Attempt.learner_id == learner.id, storage.Attempt.module.in_(instruments))
             .order_by(storage.Attempt.seq.desc())
             .limit(1)
         )
@@ -127,9 +154,9 @@ def create_app(
         db.close()
         try:
             text = await tutor.explain(
-                f"Coach a student in the BLACKBOX DC motor lesson, module {module}. "
+                f"Coach a student in the BLACKBOX {topic or 'DC motor'} lesson, module {module}. "
                 f"Use this teaching cue: {reference} Latest trial: {context}. Give one short hint, in plain text. "
-                "Do not grade the student, invent measurements or provide the diagnosis."
+                "Explain the concept only. Do not calculate results, grade the student or provide the diagnosis."
             )
             return {"source": "Gemini", "text": text}
         except GuideUnavailable:

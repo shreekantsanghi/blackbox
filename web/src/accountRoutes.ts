@@ -1,4 +1,4 @@
-import { isModel, route, type Module } from './lesson'
+import { isModule, topicLocation, topicPage } from './lesson'
 
 const pages = ['sign-in', 'sign-up', 'forgot', 'verify', 'reset', 'account'] as const
 export type AuthPage = (typeof pages)[number]
@@ -6,10 +6,10 @@ export type AccountRoute = { page: AuthPage; next: string; token: string | null 
 const eventKey = 'blackbox-account-change'
 
 function safeNext(value: string | null) {
-  return value &&
-    (value === 'notebook' || value === 'overview' || isModel(value) || route.includes(value as Module))
-    ? value
-    : 'overview'
+  if (!value) return 'overview'
+  if (value === 'notebook' || isModule(value)) return value
+  const location = topicLocation(value)
+  return location ? topicPage(location.topic, location.step) : 'overview'
 }
 export function authHref(page: AuthPage, next: string = 'overview') {
   return `#${page}${next === 'overview' ? '' : `?next=${encodeURIComponent(safeNext(next))}`}`

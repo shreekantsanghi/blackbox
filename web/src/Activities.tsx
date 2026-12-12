@@ -12,6 +12,7 @@ import {
 import { usePreview } from './usePreview'
 import PhotoExplorer from './PhotoExplorer'
 import type {
+  BrushLeads,
   Circuit,
   Diagnosis,
   Direction,
@@ -94,8 +95,8 @@ const startingCircuit: Circuit = {
   forward: true,
 }
 
-export function Lab({ session, busy, save }: TrialProps) {
-  const prior = session.progress.latest.lab?.inputs
+function CircuitLab({ session, busy, save }: TrialProps) {
+  const prior = session.progress.motor_readings.lab?.inputs
   const [circuit, setCircuit] = useState<Circuit>(prior?.module === 'lab' ? prior : startingCircuit)
   const { data: preview, error, retry } = usePreview<Result>('lab/preview', circuit)
   const [measuring, setMeasuring] = useState(false)
@@ -228,9 +229,10 @@ export function Lab({ session, busy, save }: TrialProps) {
         </div>
       </fieldset>
       <div className="control-grid">
-        <label>
+        <label htmlFor="circuit-voltage">
           Supply voltage <output>{circuit.volts} V</output>
           <input
+            id="circuit-voltage"
             type="range"
             min="0"
             max="12"
@@ -262,12 +264,73 @@ export function Lab({ session, busy, save }: TrialProps) {
         LED faces forward
       </label>
       <p className="small-note">
-        Ideal wires and supply; fixed 2 V LED drop. A successful trial provides the reference voltage for
-        What If?.
+        Ideal wires and supply; fixed 2 V LED drop. A successful trial provides the reference voltage
+        for What If?.
       </p>
       <SaveButton busy={busy} label="Save circuit trial" />
     </form>
   )
+}
+
+function MotorLab({ session, busy, save }: TrialProps) {
+  const prior = session.progress.motor_readings['motor-lab']?.inputs
+  const [volts, setVolts] = useState(prior?.module === 'motor-lab' ? prior.volts : 6)
+  const [load, setLoad] = useState(prior?.module === 'motor-lab' ? prior.load_mnm : 10)
+  const settings = useMemo(() => ({ model: 'motor', setting: volts, load_mnm: load }), [volts, load])
+  const preview = usePreview<ModelPreview>('what-if/preview', settings)
+  return (
+    <section className="panel">
+      <h2>Test the motor under load</h2>
+      <Simulation
+        kind="what-if"
+        model="motor"
+        setting={volts}
+        load={load}
+        drive={preview.data?.drive}
+        value={preview.data?.value ?? null}
+        onLoad={setLoad}
+        onAdjust={(d) => setVolts((v) => Math.min(12, Math.max(0, v + d * 0.5)))}
+      />
+      <p className="small-note">
+        Vary voltage and brake load to observe acceleration, current and stall. Record the powered
+        steady-state operating point; the scope above shows the transient.
+      </p>
+      {preview.error && (
+        <p className="error" role="alert">
+          {preview.error} <button onClick={preview.retry}>Retry model</button>
+        </p>
+      )}
+      <button
+        className="primary"
+        disabled={busy || !preview.data}
+        onClick={() => save({ module: 'motor-lab', volts, load_mnm: load })}
+      >
+        Record powered operating point
+      </button>
+    </section>
+  )
+}
+
+export function Lab(props: TrialProps) {
+  const [motor, setMotor] = useState(props.session.progress.latest.lab?.inputs.module === 'motor-lab')
+  return (
+    <>
+      <div className="segments" aria-label="Lab instrument">
+        <button aria-pressed={!motor} onClick={() => setMotor(false)}>
+          LED circuit
+        </button>
+        <button aria-pressed={motor} onClick={() => setMotor(true)}>
+          Motor dynamometer
+        </button>
+      </div>
+      {motor ? <MotorLab {...props} /> : <CircuitLab {...props} />}
+    </>
+  )
+}
+
+function labVoltage(attempt: TrialProps['session']['progress']['completed']['lab']) {
+  const input = attempt?.inputs
+  return input?.module === 'lab' || input?.module === 'motor-lab' ? input.volts : 6
 }
 
 export function Construct({ session, busy, save }: TrialProps) {
@@ -276,6 +339,11 @@ export function Construct({ session, busy, save }: TrialProps) {
     prior?.module === 'construct' ? prior.slots : [null, null, null],
   )
   const [angle, setAngle] = useState<0 | 90>(prior?.module === 'construct' ? prior.shaft_angle : 90)
+  const [leads, setLeads] = useState<BrushLeads>(
+    prior?.module === 'construct' && prior.slots[2] === 'cap'
+      ? (prior.brush_leads ?? [true, true])
+      : [false, false],
+  )
   const [held, setHeld] = useState<Part | null>(null)
   const [showFit, setShowFit] = useState(false)
   const verified = session.progress.latest.construct
@@ -283,8 +351,11 @@ export function Construct({ session, busy, save }: TrialProps) {
     verified?.inputs.module === 'construct' &&
     verified.result.passed &&
     verified.inputs.shaft_angle === angle &&
+    leads.every(Boolean) &&
     verified.inputs.slots.every((p, i) => p === slots[i])
   function place(part: Part, station: number) {
+    if (slots[station] !== part && (part === 'cap' || slots[station] === 'cap'))
+      setLeads([false, false])
     const updated = slots.map((p) => (p === part ? null : p)) as Slots
     updated[station] = part
     setSlots(updated)
@@ -292,6 +363,7 @@ export function Construct({ session, busy, save }: TrialProps) {
     setShowFit(false)
   }
   function remove(part: Part) {
+    if (part === 'cap') setLeads([false, false])
     setSlots((current) => current.map((p) => (p === part ? null : p)) as Slots)
     setShowFit(false)
     setHeld(null)
@@ -300,13 +372,17 @@ export function Construct({ session, busy, save }: TrialProps) {
     setShowFit(false)
     setAngle((current) => (current === 0 ? 90 : 0))
   }
+  function toggleLead(i: number) {
+    setLeads(([supply, ground]) => (i === 0 ? [!supply, ground] : [supply, !ground]))
+    setShowFit(false)
+  }
   return (
     <form
       className="panel"
       onSubmit={(e) => {
         e.preventDefault()
         setShowFit(true)
-        save({ module: 'construct', slots, shaft_angle: angle })
+        save({ module: 'construct', slots, shaft_angle: angle, brush_leads: leads })
       }}
     >
       <div className="panel-label">Virtual assembly bench</div>
@@ -314,6 +390,8 @@ export function Construct({ session, busy, save }: TrialProps) {
       <Simulation
         kind="construct"
         slots={slots}
+        brushLeads={leads}
+        onLead={toggleLead}
         angle={angle}
         held={held}
         onSelect={setHeld}
@@ -321,16 +399,12 @@ export function Construct({ session, busy, save }: TrialProps) {
         onRemove={remove}
         onRotate={rotate}
         running={Boolean(showFit && tested)}
-        testVolts={
-          session.progress.completed.lab?.inputs.module === 'lab'
-            ? session.progress.completed.lab.inputs.volts
-            : 6
-        }
+        testVolts={labVoltage(session.progress.completed.lab)}
         onStop={() => setShowFit(false)}
       />
       <p className="small-note">
-        Seat the components, align the shaft, then test your assembly. You can also place or remove parts
-        with the controls below.
+        Seat the components and align the shaft. Once the brush cap is seated, tap each lead to connect
+        the test supply. You can also use the controls below.
       </p>
       <div className="tray">
         {partIds.map((p) => (
@@ -396,6 +470,22 @@ export function Construct({ session, busy, save }: TrialProps) {
           Rotate armature
         </button>
       </div>
+      <fieldset>
+        <legend>Brush connections</legend>
+        <div className="choices compact">
+          {['Supply to brush A', 'Brush B to return'].map((label, i) => (
+            <label key={label}>
+              <input
+                type="checkbox"
+                checked={leads[i]}
+                disabled={slots[2] !== 'cap'}
+                onChange={() => toggleLead(i)}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <SaveButton busy={busy} label="Test assembly" />
     </form>
   )
@@ -404,12 +494,13 @@ export function Construct({ session, busy, save }: TrialProps) {
 export function WhatIf({ session, busy, save }: TrialProps) {
   const prior = session.progress.latest['what-if']?.inputs
   const savedLab = session.progress.completed.lab
-  const baseline = savedLab?.inputs.module === 'lab' ? savedLab.inputs.volts : 6
+  const baseline = labVoltage(savedLab)
   const initial = prior?.module === 'what-if' ? prior : null
   const [model, setModel] = useState<Prediction['model']>(initial?.model ?? 'motor')
   const [setting, setSetting] = useState(initial?.setting ?? (baseline === 9 ? 8 : 9))
-  const [direction, setDirection] = useState<Direction | ''>('')
-  const [load, setLoad] = useState(initial?.load_mnm ?? 10)
+  const [direction, setDirection] = useState<Direction | ''>(initial?.prediction ?? '')
+  const labLoad = savedLab?.inputs.module === 'motor-lab' ? savedLab.inputs.load_mnm : 10
+  const [load, setLoad] = useState(initial?.load_mnm ?? labLoad)
   const motor = model === 'motor'
   const reference = motor ? baseline : 20
   const inputs = useMemo(
@@ -482,12 +573,13 @@ export function WhatIf({ session, busy, save }: TrialProps) {
             : 'Ideal resistor connected to a fixed 12 V supply.'}
         </p>
       </div>
-      <label className="range-control">
+      <label className="range-control" htmlFor="prediction-setting">
         {motor ? 'Trial supply voltage' : 'Trial resistance'}
         <output>
           {setting} {motor ? 'V' : 'Ω'}
         </output>
         <input
+          id="prediction-setting"
           type="range"
           min={motor ? 0 : 5}
           max={motor ? 12 : 80}
@@ -520,6 +612,7 @@ export function WhatIf({ session, busy, save }: TrialProps) {
 export function Investigate({ session, busy, save }: TrialProps) {
   const prior = session.progress.latest.investigate?.inputs
   const initial = prior?.module === 'investigate' ? prior : null
+  const [hypothesis, setHypothesis] = useState<Diagnosis['cause'] | ''>(initial?.hypothesis ?? '')
   const [cited, setCited] = useState<EvidenceId[]>(initial?.evidence ?? [])
   const [cause, setCause] = useState<Diagnosis['cause'] | ''>(initial?.cause ?? '')
   const [probed, setProbed] = useState<EvidenceId[]>(initial?.evidence ?? [])
@@ -547,7 +640,7 @@ export function Investigate({ session, busy, save }: TrialProps) {
       className="panel"
       onSubmit={(e) => {
         e.preventDefault()
-        if (cause) save({ module: 'investigate', cause, evidence: cited })
+        if (cause && hypothesis) save({ module: 'investigate', hypothesis, cause, evidence: cited })
       }}
     >
       <div className="flex items-center justify-between gap-3">
@@ -555,6 +648,18 @@ export function Investigate({ session, busy, save }: TrialProps) {
         <span className="tag">Simulated evidence</span>
       </div>
       <h2>Probe the stalled motor</h2>
+      <label className="field">
+        Initial hypothesis
+        <select
+          value={hypothesis}
+          onChange={(e) => setHypothesis(e.target.value as Diagnosis['cause'])}
+        >
+          <option value="">Which cause would you test first?</option>
+          <option value="dead-supply">Dead supply</option>
+          <option value="lead-a-open">Open connection in lead A</option>
+          <option value="jammed-shaft">Jammed shaft</option>
+        </select>
+      </label>
       <div className="segments" aria-label="Diagnostic power mode">
         {[false, true].map((off) => (
           <button
@@ -622,7 +727,7 @@ export function Investigate({ session, busy, save }: TrialProps) {
           <option value="jammed-shaft">Jammed shaft</option>
         </select>
       </label>
-      <SaveButton busy={busy} disabled={!cause} label="Submit diagnosis" />
+      <SaveButton busy={busy} disabled={!cause || !hypothesis} label="Submit diagnosis" />
     </form>
   )
 }

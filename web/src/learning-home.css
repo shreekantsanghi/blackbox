@@ -435,6 +435,16 @@
 .catalog-entry {
   min-width: 0;
 }
+.catalog-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  color: var(--plate-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.catalog-path span { font-variant-numeric: tabular-nums; }
 .experiment-card {
   position: relative;
   display: grid;

@@ -4,13 +4,15 @@ import { Group, Path, Plane, Raycaster, Shape, Vector2, Vector3 } from 'three'
 import { Block, Cable, Tag } from './Geometry'
 import Stage, { pick } from './Stage'
 import type { SimulationProps } from './types'
+import { InstrumentPart } from './InstrumentPart'
 
 const DEG = Math.PI / 180
 type Swing = Extract<SimulationProps, { kind: 'pendulum' }>
 type Train = Extract<SimulationProps, { kind: 'gears' }>
 type Lift = Extract<SimulationProps, { kind: 'hydraulics' }>
 
-function SwingRig(props: Swing) {
+type SwingRigProps = Pick<Swing, 'settings'> & Partial<Omit<Swing, 'settings'>>
+export function SwingRig(props: SwingRigProps) {
   const pivot = useRef<Group>(null),
     bob = useRef<Group>(null),
     elapsed = useRef(0)
@@ -34,6 +36,7 @@ function SwingRig(props: Swing) {
     state.invalidate()
   })
   useEffect(() => {
+    if (!latest.current.onPull) return
     const canvas = gl.domElement,
       ray = new Raycaster(),
       ndc = new Vector2(),
@@ -54,14 +57,14 @@ function SwingRig(props: Swing) {
       pointer = e.pointerId
       canvas.setPointerCapture(pointer)
       canvas.style.cursor = 'grabbing'
-      latest.current.onPull(Math.round(pivot.current.rotation.z / DEG))
+      latest.current.onPull?.(Math.round(pivot.current.rotation.z / DEG))
     }
     function move(e: PointerEvent) {
       if (e.pointerId !== pointer) return
       e.stopImmediatePropagation()
       aim(e)
       if (ray.ray.intersectPlane(plane, point))
-        latest.current.onPull(
+        latest.current.onPull?.(
           Math.max(-75, Math.min(75, Math.round(Math.atan2(point.x, 3.24 - point.y) / DEG))),
         )
     }
@@ -71,7 +74,7 @@ function SwingRig(props: Swing) {
       pointer = null
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
       canvas.style.cursor = ''
-      if (release) latest.current.onRelease()
+      if (release) latest.current.onRelease?.()
     }
     function up(e: PointerEvent) {
       if (e.pointerId !== pointer) return
@@ -108,18 +111,24 @@ function SwingRig(props: Swing) {
         </group>
       ))}
       <Block size={[5.14, 0.19, 0.23]} at={[0, 3.24, -0.32]} color="#758f96" />
-      <Block size={[0.22, 0.21, 0.52]} at={[0, 3.24, -0.08]} color="#956e36" />
+      <InstrumentPart id="pivot">
+        <Block size={[0.22, 0.21, 0.52]} at={[0, 3.24, -0.08]} color="#956e36" />
+      </InstrumentPart>
       <group ref={pivot} position={[0, 3.24, 0]}>
-        <mesh position-y={-length / 2}>
-          <cylinderGeometry args={[0.014, 0.014, length, 10]} />
-          <meshStandardMaterial color="#4e5b5b" />
-        </mesh>
-        <group ref={bob} position-y={-length}>
-          <mesh castShadow>
-            <sphereGeometry args={[0.18 * Math.cbrt(props.settings.mass_g / 150), 36, 24]} />
-            <meshStandardMaterial color="#ba8a4a" metalness={0.73} roughness={0.24} />
+        <InstrumentPart id="string">
+          <mesh position-y={-length / 2}>
+            <cylinderGeometry args={[0.014, 0.014, length, 10]} />
+            <meshStandardMaterial color="#4e5b5b" />
           </mesh>
-        </group>
+        </InstrumentPart>
+        <InstrumentPart id="bob">
+          <group ref={bob} position-y={-length}>
+            <mesh castShadow>
+              <sphereGeometry args={[0.18 * Math.cbrt(props.settings.mass_g / 150), 36, 24]} />
+              <meshStandardMaterial color="#ba8a4a" metalness={0.73} roughness={0.24} />
+            </mesh>
+          </group>
+        </InstrumentPart>
       </group>
       <Tag text={`${props.settings.length_m.toFixed(2)} m`} at={[-1.68, 3.55, -0.22]} width={1.0} />
       <Tag text="Centre line" at={[0, 0.34, 0.59]} width={1.24} />
@@ -217,7 +226,7 @@ function Wheel({ teeth, color }: { teeth: number; color: string }) {
   )
 }
 
-function GearRig(props: Train) {
+export function GearRig(props: Pick<Train, 'settings' | 'steps'> & Partial<Train>) {
   const wheels = useRef<(Group | null)[]>([]),
     phase = useRef(0),
     priorSteps = useRef(props.steps)
@@ -252,14 +261,16 @@ function GearRig(props: Train) {
         return (
           <group key={`${i}-${teeth}`} position={[centers[i], 1.96, 0]}>
             <Block size={[0.29, 1.82, 0.29]} at={[0, -0.91, -0.32]} color="#586d76" />
-            <group
-              ref={(o) => {
-                wheels.current[i] = o
-              }}
-              onClick={input ? (e) => pick(e, props.onStep) : undefined}
-            >
-              <Wheel teeth={teeth} color={input ? '#b47734' : output ? '#397c89' : '#8c8d95'} />
-            </group>
+            <InstrumentPart id={input ? 'driver' : output ? 'driven' : 'idler'}>
+              <group
+                ref={(o) => {
+                  wheels.current[i] = o
+                }}
+                onClick={input && props.onStep ? (e) => pick(e, props.onStep!) : undefined}
+              >
+                <Wheel teeth={teeth} color={input ? '#b47734' : output ? '#397c89' : '#8c8d95'} />
+              </group>
+            </InstrumentPart>
             <Tag
               text={`${input ? 'IN' : output ? 'OUT' : 'IDLER'} · ${teeth}T`}
               at={[0, -1.63, 0.48]}
@@ -317,7 +328,7 @@ function Barrel({ x, radius, height }: { x: number; radius: number; height: numb
   )
 }
 
-function LiftRig({ settings, onPump, onDrain }: Lift) {
+export function LiftRig({ settings, onPump, onDrain }: Pick<Lift, 'settings'> & Partial<Lift>) {
   const ram = useRef<Group>(null),
     oil = useRef<Group>(null),
     lever = useRef<Group>(null)
@@ -341,61 +352,67 @@ function LiftRig({ settings, onPump, onDrain }: Lift) {
   return (
     <>
       <Block size={[5.8, 0.18, 2.04]} at={[0, 0.08, 0]} color="#b7c5c8" />
-      <Cable
-        points={[
-          [-1.48, 0.37, 0],
-          [-1.42, 0.3, 0.65],
-          [-0.52, 0.3, 0.77],
-          [0.69, 0.3, 0.77],
-          [1.18, 0.37, 0.23],
-        ]}
-        radius={0.095}
-        color="#397793"
-      />
-      <Barrel x={-1.48} radius={small + 0.035} height={1.02} />
-      <mesh position={[-1.48, 0.55, 0]}>
-        <cylinderGeometry args={[small, small, 0.55, 32]} />
-        <meshStandardMaterial color="#548d9e" />
-      </mesh>
-      <group ref={lever} onClick={(e) => pick(e, onPump)}>
-        <mesh position={[-1.48, 1.24, 0]} castShadow>
-          <cylinderGeometry args={[0.1, 0.1, 1.08, 24]} />
-          <meshStandardMaterial color="#a9babb" metalness={0.75} />
+      <InstrumentPart id="hose">
+        <Cable
+          points={[
+            [-1.48, 0.37, 0],
+            [-1.42, 0.3, 0.65],
+            [-0.52, 0.3, 0.77],
+            [0.69, 0.3, 0.77],
+            [1.18, 0.37, 0.23],
+          ]}
+          radius={0.095}
+          color="#397793"
+        />
+      </InstrumentPart>
+      <InstrumentPart id="pump">
+        <Barrel x={-1.48} radius={small + 0.035} height={1.02} />
+        <mesh position={[-1.48, 0.55, 0]}>
+          <cylinderGeometry args={[small, small, 0.55, 32]} />
+          <meshStandardMaterial color="#548d9e" />
         </mesh>
-        <Block size={[1.02, 0.18, 0.43]} at={[-1.48, 1.84, 0]} color="#b16d34" />
-        <Tag text="Pump" at={[-1.48, 2.13, 0]} width={0.8} />
-      </group>
-      <Barrel x={1.18} radius={big + 0.045} height={1.66} />
-      <group position={[1.18, 0.24, 0]}>
-        <group ref={oil}>
-          <mesh position-y={0.5}>
-            <cylinderGeometry args={[big, big, 1, 40]} />
-            <meshStandardMaterial color="#528ea4" />
+        <group ref={lever} onClick={onPump ? (e) => pick(e, onPump) : undefined}>
+          <mesh position={[-1.48, 1.24, 0]} castShadow>
+            <cylinderGeometry args={[0.1, 0.1, 1.08, 24]} />
+            <meshStandardMaterial color="#a9babb" metalness={0.75} />
           </mesh>
+          <Block size={[1.02, 0.18, 0.43]} at={[-1.48, 1.84, 0]} color="#b16d34" />
+          <Tag text="Pump" at={[-1.48, 2.13, 0]} width={0.8} />
         </group>
-      </group>
-      <group ref={ram}>
-        <mesh position={[1.18, 0.56, 0]} castShadow>
-          <cylinderGeometry args={[big, big, 0.12, 36]} />
-          <meshStandardMaterial color="#5a6e78" />
-        </mesh>
-        <mesh position={[1.18, 1.29, 0]} castShadow>
-          <cylinderGeometry args={[big * 0.45, big * 0.45, 1.43, 32]} />
-          <meshStandardMaterial color="#a5b6ba" metalness={0.8} />
-        </mesh>
-        <Block size={[1.96, 0.15, 1.45]} at={[1.18, 2.01, 0]} color="#5a6c75" />
-        <Block
-          size={[1.28, 0.22 + settings.load_kg * 0.006, 0.82]}
-          at={[1.18, 2.195 + settings.load_kg * 0.003, 0]}
-          color="#7f776c"
-        />
-        <Tag
-          text={`${settings.load_kg} kg`}
-          at={[1.18, 2.27 + settings.load_kg * 0.005, 0.48]}
-          width={0.86}
-        />
-      </group>
-      <group position={[-0.18, 0.3, 0.8]} onClick={(e) => pick(e, onDrain)}>
+      </InstrumentPart>
+      <InstrumentPart id="ram">
+        <Barrel x={1.18} radius={big + 0.045} height={1.66} />
+        <group position={[1.18, 0.24, 0]}>
+          <group ref={oil}>
+            <mesh position-y={0.5}>
+              <cylinderGeometry args={[big, big, 1, 40]} />
+              <meshStandardMaterial color="#528ea4" />
+            </mesh>
+          </group>
+        </group>
+        <group ref={ram}>
+          <mesh position={[1.18, 0.56, 0]} castShadow>
+            <cylinderGeometry args={[big, big, 0.12, 36]} />
+            <meshStandardMaterial color="#5a6e78" />
+          </mesh>
+          <mesh position={[1.18, 1.29, 0]} castShadow>
+            <cylinderGeometry args={[big * 0.45, big * 0.45, 1.43, 32]} />
+            <meshStandardMaterial color="#a5b6ba" metalness={0.8} />
+          </mesh>
+          <Block size={[1.96, 0.15, 1.45]} at={[1.18, 2.01, 0]} color="#5a6c75" />
+          <Block
+            size={[1.28, 0.22 + settings.load_kg * 0.006, 0.82]}
+            at={[1.18, 2.195 + settings.load_kg * 0.003, 0]}
+            color="#7f776c"
+          />
+          <Tag
+            text={`${settings.load_kg} kg`}
+            at={[1.18, 2.27 + settings.load_kg * 0.005, 0.48]}
+            width={0.86}
+          />
+        </group>
+      </InstrumentPart>
+      <group position={[-0.18, 0.3, 0.8]} onClick={onDrain ? (e) => pick(e, onDrain) : undefined}>
         <mesh rotation-x={Math.PI / 2}>
           <torusGeometry args={[0.19, 0.039, 8, 32]} />
           <meshStandardMaterial color="#ac533e" />

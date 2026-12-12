@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowRight, ChevronDown, Send, X } from 'lucide-react'
-import { pageName, type Page } from './lesson'
+import { pageName, type Page, type Session } from './lesson'
 import { answerQuestion, type Reply } from './optimusGuide'
 import PrimeAvatar, { type Gesture } from './PrimeAvatar'
 import './optimus.css'
@@ -18,7 +18,7 @@ function lookAtPointer(event: PointerEvent<HTMLDivElement>) {
   widget.style.setProperty('--prime-pitch', `${pitch.toFixed(1)}deg`)
 }
 
-export default function Optimus({ page }: { page: Page }) {
+export default function Optimus({ page, topics }: { page: Page; topics?: Session['topics'] }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
@@ -41,7 +41,7 @@ export default function Optimus({ page }: { page: Page }) {
     if (!question) return
     setTurns((history) => [
       ...history,
-      { question, reply: answerQuestion(question, page, history.at(-1)?.reply) },
+      { question, reply: answerQuestion(question, page, history.at(-1)?.reply, topics) },
     ])
     setDraft('')
     setGesture('nod')
@@ -100,7 +100,7 @@ export default function Optimus({ page }: { page: Page }) {
             tabIndex={0}
           >
             <p>
-              Looking for a section? Tell me which experiment you’d like to try, or ask me about the DC motor lesson.
+              Looking for a section? Tell me which experiment you’d like to try, or ask what a component does.
             </p>
             {turns.length === 0 && (
               <div className="optimus-options" role="group" aria-label="Suggested questions">
